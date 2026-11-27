@@ -731,6 +731,10 @@ export const StaffPayrollTab: React.FC = () => {
                         <div>
                           <h2 className="text-lg font-bold text-slate-900">{settings.shopName}</h2>
                           <p className="text-xs text-slate-600">{settings.tagline}</p>
+                          <p className="text-[11px] text-slate-700 mt-0.5">
+                            ঠিকানা: {settings.chawkAddress} · মোবাইল:{' '}
+                            <span className="font-mono">{settings.phone}</span>
+                          </p>
                         </div>
                       </div>
                       <div className="text-right text-xs">

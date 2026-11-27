@@ -41,12 +41,7 @@ function RouterView() {
     return <ErpAdminPortal onNavigateStorefront={() => navigate('/')} />;
   }
 
-  return (
-    <StorefrontPage
-      initialTrackCode={initialTrackCode}
-      onNavigateAdmin={() => navigate('/admin')}
-    />
-  );
+  return <StorefrontPage initialTrackCode={initialTrackCode} />;
 }
 
 export default function App() {

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer, Upload, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { LOGO_HORIZONTAL } from '../../data/seedData';
 import type { UserRole } from '../../types';
 import { downloadCSV, downloadJSON, formatBDT, formatDateTime } from '../../utils/format';
 
@@ -370,12 +371,23 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
             id="print-sheet"
             className="print-a4 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
           >
-            <div className="flex flex-wrap items-center justify-between border-b-2 border-blue-950 pb-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {settings.shopName} — পূর্ণাঙ্গ আয়-ব্যয় বিবরণী
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5">সময়কাল: {reportData.periodLabel}</p>
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-blue-950 pb-4">
+              <div className="flex items-start gap-3">
+                <img
+                  src={LOGO_HORIZONTAL}
+                  alt="Megal Accessories"
+                  className="h-11 w-auto object-contain shrink-0"
+                />
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {settings.shopName} ({settings.shopNameBn}) — পূর্ণাঙ্গ আয়-ব্যয় বিবরণী
+                  </h2>
+                  <p className="text-xs text-slate-700 mt-0.5">
+                    ঠিকানা: {settings.chawkAddress} · মোবাইল:{' '}
+                    <span className="font-mono font-semibold">{settings.phone}</span>
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5">সময়কাল: {reportData.periodLabel}</p>
+                </div>
               </div>
               <div className="text-right font-mono text-xs">
                 <span className="text-slate-500 block">রিপোর্ট প্রিন্ট সময়</span>

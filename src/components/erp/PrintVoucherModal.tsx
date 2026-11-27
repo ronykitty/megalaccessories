@@ -118,8 +118,9 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                     <p className="text-xs font-semibold text-orange-700 mt-0.5">
                       {settings.motto}
                     </p>
-                    <p className="text-xs text-slate-600 mt-1">{settings.chawkAddress}</p>
-                    <p className="text-xs text-slate-600">{settings.address}</p>
+                    <p className="text-xs text-slate-700 mt-1 font-medium">
+                      ঠিকানা: {settings.chawkAddress}
+                    </p>
                     <p className="text-xs font-mono text-slate-800 mt-0.5">
                       মোবাইল: {settings.phone} · bKash/Nagad: {settings.bkashNumber}
                     </p>
@@ -285,7 +286,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                   alt="Megal Accessories"
                   className={`${mode === 'thermal58' ? 'w-32' : 'w-44'} h-auto mx-auto mb-1.5`}
                 />
-                <div className="text-[9px]">{settings.chawkAddress}</div>
+                <div className="text-[9px]">ঠিকানা: {settings.chawkAddress}</div>
                 <div className="text-[10px] font-bold">মোবাইল: {settings.phone}</div>
               </div>
 

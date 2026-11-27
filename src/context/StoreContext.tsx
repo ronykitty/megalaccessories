@@ -87,6 +87,21 @@ function loadInitialState(): PersistedState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      const mergedSettings: StoreSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
+      if (mergedSettings.phone === '01711-004820' || !mergedSettings.phone) {
+        mergedSettings.phone = DEFAULT_SETTINGS.phone;
+        mergedSettings.whatsapp = DEFAULT_SETTINGS.whatsapp;
+        mergedSettings.bkashNumber = DEFAULT_SETTINGS.bkashNumber;
+        mergedSettings.nagadNumber = DEFAULT_SETTINGS.nagadNumber;
+        mergedSettings.rocketNumber = DEFAULT_SETTINGS.rocketNumber;
+      }
+      if (
+        mergedSettings.chawkAddress.includes('চকবাজার প্লাস্টিক মার্কেট') ||
+        mergedSettings.address.includes('কামরাঙ্গীরচর')
+      ) {
+        mergedSettings.chawkAddress = DEFAULT_SETTINGS.chawkAddress;
+        mergedSettings.address = DEFAULT_SETTINGS.address;
+      }
       return {
         products: parsed.products ?? INITIAL_PRODUCTS,
         orders: parsed.orders ?? INITIAL_ORDERS,
@@ -104,7 +119,7 @@ function loadInitialState(): PersistedState {
         vanDrivers: parsed.vanDrivers ?? INITIAL_VAN_DRIVERS,
         vanLogs: parsed.vanLogs ?? INITIAL_VAN_LOGS,
         bankLoans: parsed.bankLoans ?? INITIAL_BANK_LOANS,
-        settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+        settings: mergedSettings,
       };
     }
   } catch {
@@ -233,6 +248,7 @@ interface StoreContextValue extends PersistedState {
   importFullBackup: (json: PersistedState) => boolean;
   clearSampleDemoData: () => void;
   resetAllData: () => void;
+  supabaseStatus: 'checking' | 'connected' | 'tables_missing' | 'not_configured';
   pushCatalogToSupabase: () => Promise<{ ok: boolean; message: string }>;
 }
 
@@ -259,6 +275,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [supabaseStatus, setSupabaseStatus] = useState<
+    'checking' | 'connected' | 'tables_missing' | 'not_configured'
+  >('checking');
+
+  useEffect(() => {
+    const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
+    if (!client) {
+      setSupabaseStatus('not_configured');
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { error } = await client.from('products').select('id').limit(1);
+        if (cancelled) return;
+        if (!error) {
+          setSupabaseStatus('connected');
+        } else if (error.code === 'PGRST205' || error.message.includes('schema cache')) {
+          setSupabaseStatus('tables_missing');
+        } else {
+          setSupabaseStatus('connected');
+        }
+      } catch {
+        if (!cancelled) setSupabaseStatus('not_configured');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state.settings.supabaseUrl, state.settings.supabaseAnonKey]);
 
   useEffect(() => {
     try {
@@ -1361,6 +1407,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         importFullBackup,
         clearSampleDemoData,
         resetAllData,
+        supabaseStatus,
         pushCatalogToSupabase,
       }}
     >

@@ -67,15 +67,26 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           passcode: loginPass.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      let data: { token?: string; user?: { email: string; role: 'super_admin' | 'manager' | 'staff'; name: string }; error?: string } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        setAuthError(
+          res.ok
+            ? 'সার্ভার রেসপন্স সঠিক নয়।'
+            : `লগইন সার্ভার ত্রুটি (${res.status})। অনুগ্রহ করে আবার চেষ্টা করুন।`
+        );
+        return;
+      }
+      if (!res.ok || !data.token || !data.user) {
         setAuthError(data.error ?? 'লগইন ব্যর্থ হয়েছে।');
       } else {
         setLoginPass('');
         setSession(data.token, data.user);
       }
     } catch {
-      setAuthError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+      setAuthError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি। ইন্টারনেট বা সার্ভার চালু আছে কিনা দেখুন।');
     } finally {
       setAuthSubmitting(false);
     }

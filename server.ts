@@ -182,12 +182,12 @@ async function startServer() {
     }
 
     let valid = false;
-    if (cleanEmail === SUPER_ADMIN_EMAIL && process.env.OWNER_PASSCODE?.trim()) {
+    if (record.passHash) {
+      valid = verifyPasscodeHash(input, record.passHash);
+    } else if (cleanEmail === SUPER_ADMIN_EMAIL && process.env.OWNER_PASSCODE?.trim()) {
       valid = verifyEnvPasscode(input, process.env.OWNER_PASSCODE.trim());
     } else if (cleanEmail === DEFAULT_MANAGER_EMAIL && process.env.MANAGER_PASSCODE?.trim()) {
       valid = verifyEnvPasscode(input, process.env.MANAGER_PASSCODE.trim());
-    } else if (record.passHash) {
-      valid = verifyPasscodeHash(input, record.passHash);
     }
 
     if (!valid) {

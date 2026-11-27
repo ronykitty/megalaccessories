@@ -12,7 +12,11 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { SUPABASE_COMPLETE_SQL } from '../../data/supabaseSql';
-import { runSupabaseDiagnostics, type TableHealthResult } from '../../lib/supabase';
+import {
+  hasEnvSupabaseConfig,
+  runSupabaseDiagnostics,
+  type TableHealthResult,
+} from '../../lib/supabase';
 import type { TeamAccessMember, UserRole } from '../../types';
 
 export const SettingsDiagnosticsTab: React.FC = () => {
@@ -20,6 +24,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     settings,
     coupons,
     authToken,
+    supabaseStatus,
     updateSettings,
     addCoupon,
     toggleCoupon,
@@ -120,7 +125,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     setHealthResults(result.tables);
     setHealthStatusMsg(
       result.connected
-        ? 'Supabase প্রজেক্টের সাথে সংযুক্ত হয়েছে। নিচের টেবিলগুলো দেখুন।'
+        ? 'Supabase ডাটাবেজ সংযুক্ত এবং টেবিলসমূহ সক্রিয় রয়েছে!'
         : result.error ?? 'Supabase টেবিলে সংযোগ পাওয়া যায়নি।'
     );
     setCheckingHealth(false);
@@ -439,6 +444,18 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <label className="font-medium text-slate-700 block mb-1">
+                  অফিস ও কারখানার ঠিকানা (চালান ও রিপোর্টে প্রিন্ট হবে)
+                </label>
+                <input
+                  value={form.chawkAddress}
+                  onChange={(e) =>
+                    setForm({ ...form, chawkAddress: e.target.value, address: e.target.value })
+                  }
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -606,9 +623,28 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 <h2 className="text-sm font-bold text-slate-900">
                   Supabase ডাটাবেজ কানেকশন ও টেবিল হেলথ চেক
                 </h2>
-                <p className="text-xs text-slate-500">
-                  আপনার Supabase Project URL ও Anon Key দিন এবং SQL Editor-এ নিচের স্কিমা রান করুন।
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {hasEnvSupabaseConfig()
+                    ? 'সিস্টেম এনভায়রনমেন্ট (Secrets) থেকে Supabase URL ও Key স্বয়ংক্রিয়ভাবে যুক্ত রয়েছে।'
+                    : 'আপনার Supabase Project URL ও Anon Key দিন এবং SQL Editor-এ নিচের স্কিমা রান করুন।'}
                 </p>
+                <div className="mt-2">
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
+                      supabaseStatus === 'connected'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : supabaseStatus === 'tables_missing'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {supabaseStatus === 'connected'
+                      ? 'স্ট্যাটাস: Supabase ডাটাবেজ কানেক্টেড'
+                      : supabaseStatus === 'tables_missing'
+                        ? 'স্ট্যাটাস: প্রজেক্ট কানেক্টেড, তবে নিচের SQL রান করে টেবিল তৈরি করতে হবে'
+                        : 'স্ট্যাটাস: কনফিগার চেক করা হচ্ছে'}
+                  </span>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -633,10 +669,16 @@ export const SettingsDiagnosticsTab: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="font-medium text-slate-700 block mb-1">Supabase Project URL</label>
+                <label className="font-medium text-slate-700 block mb-1">
+                  Supabase Project URL {hasEnvSupabaseConfig() ? '(Secrets-এ সেট করা আছে)' : ''}
+                </label>
                 <input
                   type="url"
-                  placeholder="https://your-project.supabase.co"
+                  placeholder={
+                    hasEnvSupabaseConfig()
+                      ? 'এনভায়রনমেন্ট Secrets থেকে অটো-কানেক্টেড (পরিবর্তন করতে চাইলে লিখুন)'
+                      : 'https://your-project.supabase.co'
+                  }
                   value={form.supabaseUrl}
                   onChange={(e) => setForm({ ...form, supabaseUrl: e.target.value })}
                   className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
@@ -644,11 +686,15 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               </div>
               <div>
                 <label className="font-medium text-slate-700 block mb-1">
-                  Supabase Public Anon Key
+                  Supabase Public Anon Key {hasEnvSupabaseConfig() ? '(Secrets-এ সেট করা আছে)' : ''}
                 </label>
                 <input
                   type="text"
-                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  placeholder={
+                    hasEnvSupabaseConfig()
+                      ? 'এনভায়রনমেন্ট Secrets থেকে অটো-কানেক্টেড'
+                      : 'sb_publishable_... / eyJhbGci...'
+                  }
                   value={form.supabaseAnonKey}
                   onChange={(e) => setForm({ ...form, supabaseAnonKey: e.target.value })}
                   className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"

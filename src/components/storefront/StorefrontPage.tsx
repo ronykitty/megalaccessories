@@ -22,7 +22,6 @@ import { ProductDetailModal } from './ProductDetailModal';
 import { ProductImage } from './ProductImage';
 
 interface StorefrontPageProps {
-  onNavigateAdmin: () => void;
   initialTrackCode?: string;
 }
 
@@ -35,7 +34,6 @@ const CATEGORIES: Array<'All' | ProductCategory> = [
 ];
 
 export const StorefrontPage: React.FC<StorefrontPageProps> = ({
-  onNavigateAdmin,
   initialTrackCode = '',
 }) => {
   const { products, reviews, cart, wishlist, toggleWishlist, addToCart, settings } = useStore();
@@ -582,9 +580,9 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
               />
               <p className="text-xs font-semibold text-orange-700">{settings.motto}</p>
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
-                {settings.chawkAddress}
+                ঠিকানা: {settings.chawkAddress}
                 <br />
-                {settings.address}
+                মোবাইল: <span className="font-mono text-slate-900">{settings.phone}</span>
               </p>
             </div>
 
@@ -603,7 +601,7 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
             </div>
 
             <div className="text-xs text-slate-600 space-y-2.5">
-              <p className="font-semibold text-slate-900 text-sm">যোগাযোগ ও পোর্টাল</p>
+              <p className="font-semibold text-slate-900 text-sm">যোগাযোগ ও সোশ্যাল</p>
               <div className="flex flex-wrap gap-4">
                 <a href={settings.facebookUrl} target="_blank" rel="noreferrer" className="hover:text-slate-900 underline underline-offset-4">
                   Facebook
@@ -615,15 +613,9 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
                   WhatsApp
                 </a>
               </div>
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={onNavigateAdmin}
-                  className="text-xs font-semibold text-blue-900 hover:text-blue-950 underline underline-offset-4"
-                >
-                  অ্যাডমিন ও ম্যানেজার ERP পোর্টাল (/admin)
-                </button>
-              </div>
+              <p className="text-[11px] text-slate-500 pt-1">
+                সকল পণ্য ১০০% অরিজিনাল ও ভার্জিন গ্রেড ম্যাটেরিয়ালে প্রস্তুত।
+              </p>
             </div>
           </div>
 
