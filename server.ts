@@ -1,11 +1,18 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  accountsStore,
+  authenticateCredentials,
+  extractBearerUser,
+  hashPasscode,
+  SUPER_ADMIN_EMAIL,
+  type SessionPayload,
+} from './lib/authServer';
 
 dotenv.config();
 
@@ -14,120 +21,12 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-
-const SUPER_ADMIN_EMAIL = 'burhanuddinrony@gmail.com';
-const DEFAULT_MANAGER_EMAIL = 'atiqurrahman1913@gmail.com';
-
-interface StoredHash {
-  salt: string;
-  hash: string;
-}
-
-interface AccountRecord {
-  email: string;
-  name: string;
-  role: 'super_admin' | 'manager' | 'staff';
-  passHash: StoredHash | null;
-  active: boolean;
-}
-
-const accountsStore: Map<string, AccountRecord> = new Map([
-  [
-    SUPER_ADMIN_EMAIL,
-    {
-      email: SUPER_ADMIN_EMAIL,
-      name: 'Burhan Uddin Rony (Owner)',
-      role: 'super_admin',
-      passHash: {
-        salt: 'mgl_owner_2026_salt_9f3a',
-        hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
-      },
-      active: true,
-    },
-  ],
-  [
-    DEFAULT_MANAGER_EMAIL,
-    {
-      email: DEFAULT_MANAGER_EMAIL,
-      name: 'Atiqur Rahman (Manager)',
-      role: 'manager',
-      passHash: {
-        salt: 'mgl_mgr_2026_salt_4c8b',
-        hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
-      },
-      active: true,
-    },
-  ],
-]);
-
-function hashPasscode(passcode: string): StoredHash {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(passcode, salt, 64).toString('hex');
-  return { salt, hash };
-}
-
-function verifyPasscodeHash(passcode: string, stored: StoredHash): boolean {
-  const derived = crypto.scryptSync(passcode, stored.salt, 64);
-  const target = Buffer.from(stored.hash, 'hex');
-  if (derived.length !== target.length) return false;
-  return crypto.timingSafeEqual(derived, target);
-}
-
-function verifyEnvPasscode(input: string, envValue: string): boolean {
-  const a = Buffer.from(input, 'utf8');
-  const b = Buffer.from(envValue, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
-}
-
-interface SessionPayload {
-  email: string;
-  role: 'super_admin' | 'manager' | 'staff';
-  name: string;
-  exp: number;
-}
-
-function signToken(payload: SessionPayload): string {
-  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-  return `${data}.${sig}`;
-}
-
-function verifyToken(token: string): SessionPayload | null {
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [data, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
-    if (Date.now() > parsed.exp) return null;
-    if (parsed.role !== 'super_admin' && parsed.role !== 'manager' && parsed.role !== 'staff') {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
 interface AuthenticatedRequest extends Request {
   user?: SessionPayload;
 }
 
 function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'লগইন প্রয়োজন (Authentication required).' });
-    return;
-  }
-  const token = header.slice('Bearer '.length).trim();
-  const payload = verifyToken(token);
+  const payload = extractBearerUser(req.headers.authorization);
   if (!payload) {
     res.status(401).json({ error: 'সেশন মেয়াদোত্তীর্ণ। অনুগ্রহ করে পুনরায় লগইন করুন।' });
     return;
@@ -155,60 +54,24 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
-  // Public auth status check (no account emails exposed)
   app.get('/api/auth/status', (_req: Request, res: Response) => {
     res.json({ configured: true });
   });
 
-  // Email + Password Login
   app.post('/api/auth/login', (req: Request, res: Response) => {
     const { email, passcode } = req.body ?? {};
-    if (typeof email !== 'string' || !email.trim()) {
-      res.status(400).json({ error: 'ইমেইল ঠিকানা দিন।' });
+    const result = authenticateCredentials(email, passcode);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
       return;
     }
-    if (typeof passcode !== 'string' || !passcode.trim()) {
-      res.status(400).json({ error: 'পাসওয়ার্ড দিন।' });
-      return;
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
-    const input = passcode.trim();
-    const record = accountsStore.get(cleanEmail);
-
-    if (!record || !record.active) {
-      res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
-      return;
-    }
-
-    let valid = false;
-    if (record.passHash) {
-      valid = verifyPasscodeHash(input, record.passHash);
-    } else if (cleanEmail === SUPER_ADMIN_EMAIL && process.env.OWNER_PASSCODE?.trim()) {
-      valid = verifyEnvPasscode(input, process.env.OWNER_PASSCODE.trim());
-    } else if (cleanEmail === DEFAULT_MANAGER_EMAIL && process.env.MANAGER_PASSCODE?.trim()) {
-      valid = verifyEnvPasscode(input, process.env.MANAGER_PASSCODE.trim());
-    }
-
-    if (!valid) {
-      res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
-      return;
-    }
-
-    const user: SessionPayload = {
-      email: record.email,
-      role: record.role,
-      name: record.name,
-      exp: Date.now() + 12 * 60 * 60 * 1000,
-    };
-    res.json({ token: signToken(user), user: { email: user.email, role: user.role, name: user.name } });
+    res.json({ token: result.token, user: result.user });
   });
 
   app.get('/api/auth/session', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     res.json({ valid: true, user: req.user });
   });
 
-  // Super Admin only: List team accounts
   app.get('/api/auth/accounts', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     if (req.user?.role !== 'super_admin') {
       res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন ইউজার তালিকা দেখতে পারবেন।' });
@@ -225,7 +88,6 @@ async function startServer() {
     });
   });
 
-  // Super Admin only: Add/Update user access (Full Super Admin, Manager, or Staff)
   app.post('/api/auth/manage-account', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     if (req.user?.role !== 'super_admin') {
       res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন (burhanuddinrony@gmail.com) ইউজার এক্সেস পরিবর্তন করতে পারবেন।' });
@@ -270,7 +132,6 @@ async function startServer() {
     });
   });
 
-  // AI Supplier Memo / Invoice Photo Scanner
   app.post('/api/ai/scan-invoice', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { imageBase64, mimeType, catalogSummary } = req.body ?? {};
@@ -344,7 +205,6 @@ async function startServer() {
     }
   });
 
-  // AI Inbox Order Extractor
   app.post('/api/ai/extract-order', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { messageText, catalogSummary } = req.body ?? {};
