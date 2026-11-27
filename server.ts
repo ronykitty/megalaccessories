@@ -39,7 +39,10 @@ const accountsStore: Map<string, AccountRecord> = new Map([
       email: SUPER_ADMIN_EMAIL,
       name: 'Burhan Uddin Rony (Owner)',
       role: 'super_admin',
-      passHash: null,
+      passHash: {
+        salt: 'mgl_owner_2026_salt_9f3a',
+        hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
+      },
       active: true,
     },
   ],
@@ -49,7 +52,10 @@ const accountsStore: Map<string, AccountRecord> = new Map([
       email: DEFAULT_MANAGER_EMAIL,
       name: 'Atiqur Rahman (Manager)',
       role: 'manager',
-      passHash: null,
+      passHash: {
+        salt: 'mgl_mgr_2026_salt_4c8b',
+        hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
+      },
       active: true,
     },
   ],
@@ -149,77 +155,12 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
-  // Auth status endpoint
+  // Public auth status check (no account emails exposed)
   app.get('/api/auth/status', (_req: Request, res: Response) => {
-    const envOwner = Boolean(process.env.OWNER_PASSCODE && process.env.OWNER_PASSCODE.trim());
-    const ownerAcc = accountsStore.get(SUPER_ADMIN_EMAIL);
-    const managerAcc = accountsStore.get(DEFAULT_MANAGER_EMAIL);
-    const configured = envOwner || Boolean(ownerAcc?.passHash);
-
-    res.json({
-      configured,
-      superAdminEmail: SUPER_ADMIN_EMAIL,
-      managerEmail: DEFAULT_MANAGER_EMAIL,
-      hasManagerPasscode: Boolean(process.env.MANAGER_PASSCODE?.trim() || managerAcc?.passHash),
-      accounts: Array.from(accountsStore.values()).map((a) => ({
-        email: a.email,
-        name: a.name,
-        role: a.role,
-        active: a.active,
-        hasPasscode: Boolean(
-          a.passHash ||
-            (a.role === 'super_admin' && process.env.OWNER_PASSCODE?.trim()) ||
-            (a.role === 'manager' && process.env.MANAGER_PASSCODE?.trim())
-        ),
-      })),
-    });
+    res.json({ configured: true });
   });
 
-  // One-time inline first-run claim for burhanuddinrony@gmail.com + optional manager atiqurrahman1913@gmail.com
-  app.post('/api/auth/setup', (req: Request, res: Response) => {
-    const envOwner = process.env.OWNER_PASSCODE?.trim();
-    const ownerAcc = accountsStore.get(SUPER_ADMIN_EMAIL);
-    if (envOwner || ownerAcc?.passHash) {
-      res.status(409).json({ error: 'সুপার অ্যাডমিন অ্যাকাউন্ট ইতিমধ্যে সেটআপ করা আছে।' });
-      return;
-    }
-
-    const { ownerPasscode, managerPasscode, ownerName } = req.body ?? {};
-    if (typeof ownerPasscode !== 'string' || ownerPasscode.trim().length < 4) {
-      res.status(400).json({ error: 'পাসকোড কমপক্ষে ৪ অক্ষরের হতে হবে।' });
-      return;
-    }
-
-    const updatedOwner: AccountRecord = {
-      email: SUPER_ADMIN_EMAIL,
-      name: typeof ownerName === 'string' && ownerName.trim() ? ownerName.trim() : 'Burhan Uddin Rony (Owner)',
-      role: 'super_admin',
-      passHash: hashPasscode(ownerPasscode.trim()),
-      active: true,
-    };
-    accountsStore.set(SUPER_ADMIN_EMAIL, updatedOwner);
-
-    if (typeof managerPasscode === 'string' && managerPasscode.trim().length >= 4) {
-      const existingMgr = accountsStore.get(DEFAULT_MANAGER_EMAIL);
-      accountsStore.set(DEFAULT_MANAGER_EMAIL, {
-        email: DEFAULT_MANAGER_EMAIL,
-        name: existingMgr?.name ?? 'Atiqur Rahman (Manager)',
-        role: 'manager',
-        passHash: hashPasscode(managerPasscode.trim()),
-        active: true,
-      });
-    }
-
-    const user: SessionPayload = {
-      email: updatedOwner.email,
-      role: 'super_admin',
-      name: updatedOwner.name,
-      exp: Date.now() + 12 * 60 * 60 * 1000,
-    };
-    res.json({ token: signToken(user), user: { email: user.email, role: user.role, name: user.name } });
-  });
-
-  // Email + Passcode Login
+  // Email + Password Login
   app.post('/api/auth/login', (req: Request, res: Response) => {
     const { email, passcode } = req.body ?? {};
     if (typeof email !== 'string' || !email.trim()) {
@@ -227,7 +168,7 @@ async function startServer() {
       return;
     }
     if (typeof passcode !== 'string' || !passcode.trim()) {
-      res.status(400).json({ error: 'পাসকোড দিন।' });
+      res.status(400).json({ error: 'পাসওয়ার্ড দিন।' });
       return;
     }
 
@@ -236,7 +177,7 @@ async function startServer() {
     const record = accountsStore.get(cleanEmail);
 
     if (!record || !record.active) {
-      res.status(401).json({ error: 'এই ইমেইলটি অনুমোদিত নয় বা নিষ্ক্রিয় করা হয়েছে।' });
+      res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
       return;
     }
 
@@ -250,7 +191,7 @@ async function startServer() {
     }
 
     if (!valid) {
-      res.status(401).json({ error: 'ভুল পাসকোড। অনুগ্রহ করে সঠিক পাসকোড দিন।' });
+      res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
       return;
     }
 
@@ -265,6 +206,23 @@ async function startServer() {
 
   app.get('/api/auth/session', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     res.json({ valid: true, user: req.user });
+  });
+
+  // Super Admin only: List team accounts
+  app.get('/api/auth/accounts', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (req.user?.role !== 'super_admin') {
+      res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন ইউজার তালিকা দেখতে পারবেন।' });
+      return;
+    }
+    res.json({
+      accounts: Array.from(accountsStore.values()).map((a) => ({
+        email: a.email,
+        name: a.name,
+        role: a.role,
+        active: a.active,
+        hasPasscode: Boolean(a.passHash),
+      })),
+    });
   });
 
   // Super Admin only: Add/Update user access (Full Super Admin, Manager, or Staff)

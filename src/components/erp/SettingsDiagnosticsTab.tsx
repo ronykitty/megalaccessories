@@ -59,13 +59,18 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [syncingCatalog, setSyncingCatalog] = useState(false);
 
   useEffect(() => {
-    fetch('/api/auth/status')
+    if (!authToken) return;
+    fetch('/api/auth/accounts', {
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+    })
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d.accounts)) setAccounts(d.accounts);
       })
       .catch(() => {});
-  }, []);
+  }, [authToken]);
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();

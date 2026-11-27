@@ -1,21 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   BarChart3,
   BookOpen,
   Boxes,
   ExternalLink,
+  Eye,
+  EyeOff,
   Factory,
   FileSpreadsheet,
-  Lock,
   LogOut,
   Menu,
   Settings,
   ShoppingCart,
+  Store,
   Users,
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { LOGO_FULL_TRANSPARENT, LOGO_HORIZONTAL } from '../../data/seedData';
+import { LOGO_HORIZONTAL } from '../../data/seedData';
 import { AccountingCrmTab } from './AccountingCrmTab';
 import { BakiKhataTab } from './BakiKhataTab';
 import { ErpOverviewTab } from './ErpOverviewTab';
@@ -42,69 +44,15 @@ type ErpTab =
 export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStorefront }) => {
   const { authToken, authUser, setSession, logout, settings } = useStore();
 
-  const [authStatusLoading, setAuthStatusLoading] = useState(true);
-  const [configured, setConfigured] = useState(true);
-  const [superAdminEmail, setSuperAdminEmail] = useState('burhanuddinrony@gmail.com');
-  const [managerEmail, setManagerEmail] = useState('atiqurrahman1913@gmail.com');
-  const [hasManagerPasscode, setHasManagerPasscode] = useState(false);
-
-  // First-run setup form
-  const [setupOwnerName, setSetupOwnerName] = useState('Burhan Uddin Rony (Owner)');
-  const [setupOwnerPass, setSetupOwnerPass] = useState('');
-  const [setupManagerPass, setSetupManagerPass] = useState('');
-
-  // Login form
-  const [loginEmail, setLoginEmail] = useState('burhanuddinrony@gmail.com');
+  // Clean empty email + password login state
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPass, setLoginPass] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ErpTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/auth/status')
-      .then((r) => r.json())
-      .then((data) => {
-        setConfigured(Boolean(data.configured));
-        if (data.superAdminEmail) setSuperAdminEmail(data.superAdminEmail);
-        if (data.managerEmail) setManagerEmail(data.managerEmail);
-        setHasManagerPasscode(Boolean(data.hasManagerPasscode));
-      })
-      .catch(() => {
-        setConfigured(false);
-      })
-      .finally(() => setAuthStatusLoading(false));
-  }, []);
-
-  const handleFirstRunSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthSubmitting(true);
-    try {
-      const res = await fetch('/api/auth/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ownerName: setupOwnerName.trim(),
-          ownerPasscode: setupOwnerPass.trim(),
-          managerPasscode: setupManagerPass.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAuthError(data.error ?? 'সেটআপ ব্যর্থ হয়েছে।');
-      } else {
-        setConfigured(true);
-        setHasManagerPasscode(Boolean(setupManagerPass.trim()));
-        setSession(data.token, data.user);
-      }
-    } catch {
-      setAuthError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,172 +84,88 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
   if (!authToken || !authUser) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-sm space-y-6">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <img
-                src={LOGO_FULL_TRANSPARENT}
-                alt="Megal Accessories"
-                className="h-14 w-auto object-contain mb-2"
-              />
-              <h1 className="text-xl font-bold text-slate-900">
-                {authStatusLoading
-                  ? 'পোর্টাল স্ট্যাটাস যাচাই হচ্ছে...'
-                  : configured
-                    ? 'মেগাল এক্সেসরিজ ERP লগইন'
-                    : 'সুপার অ্যাডমিন অ্যাকাউন্ট সেটআপ'}
-              </h1>
-              <p className="text-xs text-slate-500 mt-1">
-                {configured
-                  ? 'আপনার অনুমোদিত ইমেইল ও পাসকোড দিয়ে প্রবেশ করুন'
-                  : `প্রথমবার সেটআপ: ${superAdminEmail} এর পাসকোড দিন এবং চাইলে ম্যানেজার (${managerEmail}) এর পাসকোড সেট করুন।`}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-900 shrink-0">
-              <Lock className="w-5 h-5" />
-            </div>
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-8 shadow-sm space-y-6">
+          <div className="text-center space-y-2">
+            <img
+              src={LOGO_HORIZONTAL}
+              alt="Megal Accessories"
+              className="h-12 w-auto mx-auto object-contain"
+            />
+            <p className="text-xs text-slate-500">
+              All Kinds of Auto Parts Manufacturing · Business ERP Portal
+            </p>
           </div>
 
           {authError && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium">
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium text-center">
               {authError}
             </div>
           )}
 
-          {!authStatusLoading && !configured ? (
-            <form onSubmit={handleFirstRunSetup} className="space-y-3.5 text-xs">
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">
-                  মূল অ্যাডমিন ইমেইল (Super Admin)
-                </label>
-                <input
-                  type="email"
-                  disabled
-                  value={superAdminEmail}
-                  className="w-full h-10 px-3 border border-slate-200 bg-slate-50 rounded-lg font-mono text-slate-700"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">অ্যাডমিনের নাম</label>
-                <input
-                  type="text"
-                  required
-                  value={setupOwnerName}
-                  onChange={(e) => setSetupOwnerName(e.target.value)}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">
-                  মূল অ্যাডমিন পাসকোড (কমপক্ষে ৪ অক্ষর)
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  placeholder="নতুন পাসকোড তৈরি করুন"
-                  value={setupOwnerPass}
-                  onChange={(e) => setSetupOwnerPass(e.target.value)}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">
-                  ম্যানেজার ({managerEmail}) পাসকোড (ঐচ্ছিক)
-                </label>
-                <input
-                  type="password"
-                  placeholder="ম্যানেজারের পাসকোড দিন (পরে সেটিংস থেকেও দেয়া যাবে)"
-                  value={setupManagerPass}
-                  onChange={(e) => setSetupManagerPass(e.target.value)}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="w-full h-11 bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold rounded-lg"
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label
+                htmlFor="erp-login-email"
+                className="text-sm font-medium text-slate-700 block mb-1.5"
               >
-                {authSubmitting ? 'সেটআপ হচ্ছে...' : 'অ্যাকাউন্ট সক্রিয় করে প্রবেশ করুন'}
-              </button>
-            </form>
-          ) : !authStatusLoading ? (
-            <form onSubmit={handleLogin} className="space-y-4 text-xs">
-              <div>
-                <label className="font-medium text-slate-700 block mb-1.5">দ্রুত ইমেইল সিলেক্ট</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setLoginEmail(superAdminEmail)}
-                    className={`p-2 rounded-lg border text-left transition-colors ${
-                      loginEmail.toLowerCase() === superAdminEmail
-                        ? 'border-blue-900 bg-blue-50 text-blue-950'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="font-bold block">Super Admin (Owner)</span>
-                    <span className="font-mono text-[10px] truncate block">{superAdminEmail}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoginEmail(managerEmail)}
-                    className={`p-2 rounded-lg border text-left transition-colors ${
-                      loginEmail.toLowerCase() === managerEmail
-                        ? 'border-blue-900 bg-blue-50 text-blue-950'
-                        : 'border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <span className="font-bold block">Manager</span>
-                    <span className="font-mono text-[10px] truncate block">{managerEmail}</span>
-                  </button>
-                </div>
-                {loginEmail.toLowerCase() === managerEmail && !hasManagerPasscode && (
-                  <p className="text-[11px] text-amber-700 mt-1.5">
-                    বিঃদ্রঃ সুপার অ্যাডমিন সেটিংস থেকে ম্যানেজার পাসকোড সেট করলে তবেই ম্যানেজার লগইন করতে পারবেন।
-                  </p>
-                )}
-              </div>
+                ইমেইল
+              </label>
+              <input
+                id="erp-login-email"
+                type="email"
+                required
+                autoComplete="username"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                className="w-full h-11 px-3.5 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              />
+            </div>
 
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">ইমেইল</label>
+            <div>
+              <label
+                htmlFor="erp-login-password"
+                className="text-sm font-medium text-slate-700 block mb-1.5"
+              >
+                পাসওয়ার্ড
+              </label>
+              <div className="relative">
                 <input
-                  type="email"
+                  id="erp-login-password"
+                  type={showPassword ? 'text' : 'password'}
                   required
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">পাসকোড</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="আপনার পাসকোড দিন"
+                  autoComplete="current-password"
                   value={loginPass}
                   onChange={(e) => setLoginPass(e.target.value)}
-                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                  className="w-full h-11 px-3.5 pr-10 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
+            </div>
 
-              <button
-                type="submit"
-                disabled={authSubmitting}
-                className="w-full h-11 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-lg"
-              >
-                {authSubmitting ? 'যাচাই হচ্ছে...' : 'ERP পোর্টালে লগইন করুন'}
-              </button>
-            </form>
-          ) : null}
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full h-11 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors"
+            >
+              {authSubmitting ? 'যাচাই হচ্ছে...' : 'ERP ড্যাশবোর্ডে লগইন'}
+            </button>
+          </form>
 
-          <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-xs">
+          <div className="pt-5 border-t border-slate-200 flex justify-center">
             <button
               type="button"
               onClick={onNavigateStorefront}
-              className="text-slate-600 hover:text-slate-900 font-medium inline-flex items-center gap-1"
+              className="text-blue-600 hover:text-blue-700 text-sm font-medium inline-flex items-center gap-1.5"
             >
-              ← মূল ওয়েবসাইটে ফিরে যান
+              <Store className="w-4 h-4" />
+              ← পাবলিক স্টোরফ্রন্ট দেখুন
             </button>
           </div>
         </div>
