@@ -1,0 +1,8 @@
+{
+  "name": "Padma Polymer — Plastic Retail & Wholesale ERP",
+  "description": "Complete E-Commerce Storefront and Business ERP for Bangladeshi plastic retail and wholesale operations with POS, inventory, AI scanning, dual print vouchers, and Supabase sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

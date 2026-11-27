@@ -1,0 +1,716 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Database,
+  RefreshCw,
+  Shield,
+  Sliders,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
+import { useStore } from '../../context/StoreContext';
+import { SUPABASE_COMPLETE_SQL } from '../../data/supabaseSql';
+import { runSupabaseDiagnostics, type TableHealthResult } from '../../lib/supabase';
+import type { TeamAccessMember, UserRole } from '../../types';
+
+export const SettingsDiagnosticsTab: React.FC = () => {
+  const {
+    settings,
+    coupons,
+    authToken,
+    updateSettings,
+    addCoupon,
+    toggleCoupon,
+    pushCatalogToSupabase,
+    clearSampleDemoData,
+    resetAllData,
+  } = useStore();
+
+  const [subTab, setSubTab] = useState<'team' | 'general' | 'supabase'>('team');
+  const [form, setForm] = useState(settings);
+  const [savedMsg, setSavedMsg] = useState('');
+
+  // Clear Sample Demo Data inline confirm
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  const [demoClearedMsg, setDemoClearedMsg] = useState('');
+
+  // Coupon form
+  const [cpnCode, setCpnCode] = useState('');
+  const [cpnType, setCpnType] = useState<'percent' | 'flat'>('percent');
+  const [cpnVal, setCpnVal] = useState(5);
+  const [cpnMin, setCpnMin] = useState(2000);
+
+  // Team Access Management (burhanuddinrony@gmail.com only)
+  const [accounts, setAccounts] = useState<Array<TeamAccessMember & { hasPasscode?: boolean }>>([]);
+  const [accEmail, setAccEmail] = useState('atiqurrahman1913@gmail.com');
+  const [accName, setAccName] = useState('Atiqur Rahman');
+  const [accRole, setAccRole] = useState<UserRole>('manager');
+  const [accPass, setAccPass] = useState('');
+  const [accActive, setAccActive] = useState(true);
+  const [accMsg, setAccMsg] = useState('');
+
+  // Supabase Setup & Diagnostics
+  const [sqlCopied, setSqlCopied] = useState(false);
+  const [checkingHealth, setCheckingHealth] = useState(false);
+  const [healthResults, setHealthResults] = useState<TableHealthResult[] | null>(null);
+  const [healthStatusMsg, setHealthStatusMsg] = useState('');
+  const [syncingCatalog, setSyncingCatalog] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/auth/status')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.accounts)) setAccounts(d.accounts);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSaveGeneral = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateSettings(form);
+    setSavedMsg('কোম্পানি ও ডেলিভারি সেটিংস সেভ করা হয়েছে।');
+    setTimeout(() => setSavedMsg(''), 2500);
+  };
+
+  const handleSaveAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAccMsg('');
+    const res = await fetch('/api/auth/manage-account', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken ?? ''}`,
+      },
+      body: JSON.stringify({
+        email: accEmail.trim(),
+        name: accName.trim(),
+        role: accRole,
+        passcode: accPass.trim() || undefined,
+        active: accActive,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      if (Array.isArray(data.accounts)) setAccounts(data.accounts);
+      setAccPass('');
+      setAccMsg(`${accEmail.trim()} অ্যাকাউন্ট সফলভাবে আপডেট হয়েছে।`);
+    } else {
+      setAccMsg(data.error ?? 'আপডেট করা যায়নি।');
+    }
+  };
+
+  const handleRunDiagnostics = async () => {
+    updateSettings({
+      supabaseUrl: form.supabaseUrl.trim(),
+      supabaseAnonKey: form.supabaseAnonKey.trim(),
+    });
+    setCheckingHealth(true);
+    setHealthStatusMsg('');
+    const result = await runSupabaseDiagnostics(
+      form.supabaseUrl.trim(),
+      form.supabaseAnonKey.trim()
+    );
+    setHealthResults(result.tables);
+    setHealthStatusMsg(
+      result.connected
+        ? 'Supabase প্রজেক্টের সাথে সংযুক্ত হয়েছে। নিচের টেবিলগুলো দেখুন।'
+        : result.error ?? 'Supabase টেবিলে সংযোগ পাওয়া যায়নি।'
+    );
+    setCheckingHealth(false);
+  };
+
+  const handleSyncCatalog = async () => {
+    updateSettings({
+      supabaseUrl: form.supabaseUrl.trim(),
+      supabaseAnonKey: form.supabaseAnonKey.trim(),
+    });
+    setSyncingCatalog(true);
+    const res = await pushCatalogToSupabase();
+    setHealthStatusMsg(res.message);
+    setSyncingCatalog(false);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold text-slate-900">
+          সুপার অ্যাডমিন সেটিংস, ইউজার এক্সেস ও ডাটা ক্লিয়ার
+        </h1>
+        <p className="text-xs text-slate-500 mt-0.5">
+          শুধুমাত্র মূল অ্যাডমিন (burhanuddinrony@gmail.com)-এর জন্য: ম্যানেজার/স্টাফ পাসকোড, ডেমো ডাটা মুছে ফেলা এবং Supabase সেটআপ
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
+        <button
+          type="button"
+          onClick={() => setSubTab('team')}
+          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+            subTab === 'team' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          <Shield className="w-3.5 h-3.5 text-blue-900" />
+          টিম এক্সেস ও ডেমো ডাটা ক্লিয়ার
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('general')}
+          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+            subTab === 'general' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          প্রতিষ্ঠান, ডেলিভারি ও কুপন
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('supabase')}
+          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+            subTab === 'supabase' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5 text-teal-700" />
+          Supabase SQL ও ডায়াগনস্টিকস
+        </button>
+      </div>
+
+      {subTab === 'team' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Team User Access Management */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
+            <div className="border-b border-slate-200 pb-3">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-blue-900" />
+                ইউজার রোল ও পাসকোড ম্যানেজমেন্ট (Future Admin / Manager / Staff)
+              </h2>
+              <p className="text-slate-500 mt-0.5">
+                ম্যানেজার (atiqurrahman1913@gmail.com) ড্যাশবোর্ড ও রিপোর্ট দেখতে পারবেন কিন্তু ডিলিট, ডেমো ক্লিয়ার বা এই সেটিংস পেজ দেখতে পারবেন না।
+              </p>
+            </div>
+
+            {accMsg && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-medium">
+                {accMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveAccount} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-medium text-slate-700 block mb-1">ইমেইল ঠিকানা</label>
+                  <input
+                    type="email"
+                    required
+                    value={accEmail}
+                    onChange={(e) => setAccEmail(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-700 block mb-1">নাম</label>
+                  <input
+                    type="text"
+                    required
+                    value={accName}
+                    onChange={(e) => setAccName(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="font-medium text-slate-700 block mb-1">রোল (Role)</label>
+                  <select
+                    value={accRole}
+                    onChange={(e) => setAccRole(e.target.value as UserRole)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="manager">Manager (ড্যাশবোর্ড ও রিপোর্ট, নো ডিলিট)</option>
+                    <option value="staff">Staff (POS ও স্টক)</option>
+                    <option value="super_admin">Full Admin (সব ক্ষমতা)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-medium text-slate-700 block mb-1">
+                    নতুন পাসকোড (কমপক্ষে ৪ অক্ষর)
+                  </label>
+                  <input
+                    type="password"
+                    placeholder="নতুন পাসকোড দিন"
+                    value={accPass}
+                    onChange={(e) => setAccPass(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2 h-9 px-3 border border-slate-200 rounded-lg w-full cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={accActive}
+                      onChange={(e) => setAccActive(e.target.checked)}
+                    />
+                    <span>অ্যাকাউন্ট সক্রিয়</span>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+              >
+                ইউজার সেভ / আপডেট করুন
+              </button>
+            </form>
+
+            <div className="pt-4 border-t border-slate-200 space-y-2">
+              <h3 className="font-bold text-slate-800">বর্তমান অনুমোদিত ইমেইল তালিকা</h3>
+              {accounts.map((a) => (
+                <div
+                  key={a.email}
+                  className="p-2.5 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900 block">{a.name}</span>
+                    <span className="font-mono text-[11px] text-slate-500">{a.email}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-[11px] font-semibold">
+                      {a.role}
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        a.hasPasscode ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {a.hasPasscode ? 'পাসকোড সেট আছে' : 'পাসকোড সেট নেই'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccEmail(a.email);
+                        setAccName(a.name);
+                        setAccRole(a.role);
+                        setAccActive(a.active);
+                      }}
+                      className="text-blue-900 hover:underline font-medium"
+                    >
+                      সিলেক্ট
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Clear Sample Demo Data Card (Super Admin Exclusive) */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-white border border-rose-200 rounded-xl p-5 space-y-4 text-xs">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    স্যাম্পল ডেমো ডাটা ক্লিয়ার করুন (Fresh Business Start)
+                  </h2>
+                  <p className="text-slate-600 mt-1 leading-relaxed">
+                    রিয়েল কাজ শুরু করার আগে সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ অগ্রিম/ওভারটাইম লগ, ভ্যান ডেলিভারি ও টেস্ট খরচ মুছে ফেলুন। মূল প্রোডাক্ট (৪টি ক্যাসিং/ট্রে), ১৫ জন স্টাফ প্রোফাইল ও সেটিংস অক্ষুণ্ণ থাকবে।
+                  </p>
+                </div>
+              </div>
+
+              {demoClearedMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-semibold">
+                  {demoClearedMsg}
+                </div>
+              )}
+
+              {!confirmClearDemo ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearDemo(true)}
+                  className="w-full h-10 px-4 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Clear Sample Demo Data (সব ডেমো এন্ট্রি মুছুন)
+                </button>
+              ) : (
+                <div className="p-3 bg-rose-50 border border-rose-300 rounded-lg space-y-2.5">
+                  <p className="font-bold text-rose-900">
+                    আপনি কি নিশ্চিত? সব স্যাম্পল অর্ডার ও লেনদেন স্থায়ীভাবে মুছে যাবে।
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearSampleDemoData();
+                        setConfirmClearDemo(false);
+                        setDemoClearedMsg('সব স্যাম্পল ডেমো ডাটা সফলভাবে ক্লিয়ার করা হয়েছে!');
+                      }}
+                      className="flex-1 h-9 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-md"
+                    >
+                      হ্যাঁ, এখনই ক্লিয়ার করুন
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearDemo(false)}
+                      className="flex-1 h-9 bg-white border border-slate-300 text-slate-700 font-semibold rounded-md"
+                    >
+                      বাতিল
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                <span className="text-slate-500">আবার শুরু থেকে ডেমো ডাটা ফিরিয়ে আনতে:</span>
+                <button
+                  type="button"
+                  onClick={resetAllData}
+                  className="text-slate-700 hover:text-slate-900 underline font-medium"
+                >
+                  রিসেট ডেমো
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'general' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSaveGeneral}
+            className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs"
+          >
+            <h2 className="text-sm font-bold text-slate-900">প্রতিষ্ঠান, ডেলিভারি ও পেমেন্ট সেটিংস</h2>
+            {savedMsg && (
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-medium">
+                {savedMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">কোম্পানির নাম</label>
+                <input
+                  value={form.shopName}
+                  onChange={(e) => setForm({ ...form, shopName: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">কোম্পানির নাম (বাংলা)</label>
+                <input
+                  value={form.shopNameBn}
+                  onChange={(e) => setForm({ ...form, shopNameBn: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-medium text-slate-700 block mb-1">মোটো (Motto)</label>
+                <input
+                  value={form.motto}
+                  onChange={(e) => setForm({ ...form, motto: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">ফোন / হটলাইন</label>
+                <input
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">WhatsApp (880 সহ)</label>
+                <input
+                  value={form.whatsapp}
+                  onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">গ্লোবাল ছাড় (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={form.globalDiscountPercent}
+                  onChange={(e) => setForm({ ...form, globalDiscountPercent: Number(e.target.value) })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">ফ্রি ডেলিভারি (৳)</label>
+                <input
+                  type="number"
+                  value={form.freeDeliveryThreshold}
+                  onChange={(e) => setForm({ ...form, freeDeliveryThreshold: Number(e.target.value) })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">ঢাকার ভেতরে (৳)</label>
+                <input
+                  type="number"
+                  value={form.insideDhakaFee}
+                  onChange={(e) => setForm({ ...form, insideDhakaFee: Number(e.target.value) })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">ঢাকার বাইরে (৳)</label>
+                <input
+                  type="number"
+                  value={form.outsideDhakaFee}
+                  onChange={(e) => setForm({ ...form, outsideDhakaFee: Number(e.target.value) })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">bKash নাম্বার</label>
+                <input
+                  value={form.bkashNumber}
+                  onChange={(e) => setForm({ ...form, bkashNumber: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">Nagad নাম্বার</label>
+                <input
+                  value={form.nagadNumber}
+                  onChange={(e) => setForm({ ...form, nagadNumber: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">Rocket নাম্বার</label>
+                <input
+                  value={form.rocketNumber}
+                  onChange={(e) => setForm({ ...form, rocketNumber: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+            >
+              সেটিংস সেভ করুন
+            </button>
+          </form>
+
+          {/* Coupons */}
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 text-xs h-fit">
+            <h2 className="text-sm font-bold text-slate-900">স্টোরফ্রন্ট ও POS কুপন কোড</h2>
+            <div className="space-y-2">
+              {coupons.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between p-2.5 border border-slate-200 rounded-lg"
+                >
+                  <div>
+                    <span className="font-mono font-bold text-slate-900">{c.code}</span>
+                    <span className="text-slate-500 ml-2">
+                      {c.type === 'percent' ? `${c.value}%` : `৳${c.value}`} ছাড় (মিনিমাম ৳
+                      {c.minOrderAmount})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleCoupon(c.id)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
+                      c.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {c.active ? 'চালু' : 'বন্ধ'}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-200">
+              <input
+                placeholder="CODE"
+                value={cpnCode}
+                onChange={(e) => setCpnCode(e.target.value)}
+                className="h-8 px-2 border border-slate-300 rounded font-mono uppercase"
+              />
+              <select
+                value={cpnType}
+                onChange={(e) => setCpnType(e.target.value as 'percent' | 'flat')}
+                className="h-8 px-1 border border-slate-300 rounded bg-white"
+              >
+                <option value="percent">%</option>
+                <option value="flat">৳</option>
+              </select>
+              <input
+                type="number"
+                value={cpnVal}
+                onChange={(e) => setCpnVal(Number(e.target.value))}
+                className="h-8 px-2 border border-slate-300 rounded font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!cpnCode.trim()) return;
+                  addCoupon({
+                    code: cpnCode.trim(),
+                    type: cpnType,
+                    value: cpnVal,
+                    minOrderAmount: cpnMin,
+                    active: true,
+                  });
+                  setCpnCode('');
+                }}
+                className="h-8 bg-slate-900 text-white rounded font-semibold"
+              >
+                যোগ
+              </button>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <span>মিনিমাম অর্ডার (৳):</span>
+              <input
+                type="number"
+                value={cpnMin}
+                onChange={(e) => setCpnMin(Number(e.target.value))}
+                className="w-24 h-7 px-2 border border-slate-200 rounded font-mono"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'supabase' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Supabase ডাটাবেজ কানেকশন ও টেবিল হেলথ চেক
+                </h2>
+                <p className="text-xs text-slate-500">
+                  আপনার Supabase Project URL ও Anon Key দিন এবং SQL Editor-এ নিচের স্কিমা রান করুন।
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={checkingHealth}
+                  onClick={handleRunDiagnostics}
+                  className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
+                  টেবিল হেলথ চেক
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingCatalog}
+                  onClick={handleSyncCatalog}
+                  className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg"
+                >
+                  {syncingCatalog ? 'সিঙ্ক হচ্ছে...' : 'ক্যাটালগ Supabase-এ পাঠান'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">Supabase Project URL</label>
+                <input
+                  type="url"
+                  placeholder="https://your-project.supabase.co"
+                  value={form.supabaseUrl}
+                  onChange={(e) => setForm({ ...form, supabaseUrl: e.target.value })}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">
+                  Supabase Public Anon Key
+                </label>
+                <input
+                  type="text"
+                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  value={form.supabaseAnonKey}
+                  onChange={(e) => setForm({ ...form, supabaseAnonKey: e.target.value })}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+            </div>
+
+            {healthStatusMsg && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 font-medium">
+                {healthStatusMsg}
+              </div>
+            )}
+
+            {healthResults && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                {healthResults.map((t) => (
+                  <div
+                    key={t.table}
+                    className={`p-3 rounded-lg border text-xs ${
+                      t.ok
+                        ? 'border-emerald-200 bg-emerald-50/40 text-slate-900'
+                        : 'border-rose-200 bg-rose-50/40 text-rose-900'
+                    }`}
+                  >
+                    <div className="font-mono font-bold">{t.table}</div>
+                    <div className="text-[11px] mt-1">
+                      {t.ok ? `সক্রিয় · ${t.count} সারি` : t.error}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Complete Supabase SQL (Tables + RLS Policies + Atomic RPC Functions)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  কপি করে Supabase SQL Editor-এ পেস্ট করে Run করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(SUPABASE_COMPLETE_SQL);
+                  setSqlCopied(true);
+                  setTimeout(() => setSqlCopied(false), 2500);
+                }}
+                className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+              >
+                {sqlCopied ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {sqlCopied ? 'কপি সম্পন্ন' : 'সম্পূর্ণ SQL কপি করুন'}
+              </button>
+            </div>
+            <pre className="p-4 text-[11px] font-mono text-slate-800 bg-slate-50/50 overflow-x-auto max-h-96 leading-relaxed">
+              {SUPABASE_COMPLETE_SQL}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
