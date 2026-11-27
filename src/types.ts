@@ -102,6 +102,8 @@ export interface Order {
   paymentMethod: PaymentMethod;
   paymentStatus: 'Paid' | 'Partial' | 'Due';
   paidAmount: number;
+  bankName?: string;
+  senderNumber?: string;
   trxId?: string;
   couponCode?: string;
   subtotal: number;
@@ -115,7 +117,7 @@ export interface Order {
   updatedAt: string;
 }
 
-// Staff & Payroll (15+ Staff, Daily 10 BDT Tiffin, 2x Overtime, Extra OT, Advances)
+// Staff & Payroll (15+ Staff, Daily 10 BDT Tiffin, 2x Overtime, Extra OT, Load/Unload, Advances)
 export interface StaffMember {
   id: string;
   name: string;
@@ -129,15 +131,21 @@ export interface StaffMember {
   joinedAt: string;
 }
 
-export type StaffLedgerType = 'tiffin' | 'overtime' | 'extra_ot' | 'advance' | 'salary_paid';
+export type StaffLedgerType =
+  | 'tiffin'
+  | 'overtime'
+  | 'extra_ot'
+  | 'load_unload'
+  | 'advance'
+  | 'salary_paid';
 
 export interface StaffLedgerEntry {
   id: string;
   staffId: string;
   staffName: string;
   type: StaffLedgerType;
-  units: number; // e.g. 1 day tiffin, 1 overtime (2 hazira), etc.
-  amount: number; // positive = earning (+), negative or tracked as deduction for advance/salary_paid
+  units: number;
+  amount: number;
   date: string; // YYYY-MM-DD
   note: string;
   recordedBy: string;
@@ -157,6 +165,9 @@ export interface BakiTransaction {
   totalAmount: number;
   paidAmount: number;
   paymentMethod: PaymentMethod;
+  bankName?: string;
+  senderNumber?: string;
+  trxId?: string;
   note: string;
   date: string;
   recordedBy: string;
@@ -166,17 +177,22 @@ export interface BakiTransaction {
 // Raw Material & Powder Purchase
 export interface RawMaterialPurchase {
   id: string;
-  materialName: string; // e.g., PP Granules, Battery Compound Powder, Color Masterbatch
+  materialName: string;
   supplierName: string;
   qtyKg: number;
   ratePerKg: number;
+  previousDue: number;
   totalCost: number;
   paidAmount: number;
   dueAmount: number;
   paymentMethod: PaymentMethod;
+  bankName?: string;
+  senderNumber?: string;
+  trxId?: string;
   date: string;
   note: string;
   recordedBy: string;
+  createdAt: string;
 }
 
 // Van Drivers (3+ Drivers paid daily per piece delivered)
@@ -186,6 +202,10 @@ export interface VanDriver {
   phone: string;
   address: string;
   ratePerPiece: number;
+  rateDouble?: number;
+  rateSingle?: number;
+  rate7Inch?: number;
+  rate4Inch?: number;
   photoUrl: string;
   active: boolean;
 }
@@ -194,13 +214,114 @@ export interface VanDeliveryLog {
   id: string;
   driverId: string;
   driverName: string;
+  entryType?: 'delivery' | 'advance' | 'weekly_clear';
   date: string;
   piecesDelivered: number;
+  doubleQty?: number;
+  singleQty?: number;
+  sevenInchQty?: number;
+  fourInchQty?: number;
+  otherItemName?: string;
+  otherQty?: number;
+  otherRate?: number;
+  courierLocation?: string;
   ratePerPiece: number;
   totalWage: number;
   paidAmount: number;
   note: string;
   recordedBy: string;
+  createdAt?: string;
+}
+
+// Load / Unload Labor (e.g. 5 BDT per Bosta/Unit, split evenly among participating staff)
+export interface LoadUnloadEntry {
+  id: string;
+  mode: 'load' | 'unload';
+  partyName: string;
+  materialType: string;
+  qty: number;
+  ratePerUnit: number;
+  totalWage: number;
+  paymentMethod: PaymentMethod;
+  bankName?: string;
+  staffIds: string[];
+  staffNames: string[];
+  manualHelpers?: string;
+  date: string;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+// Daily Machine Production (70oz, 40oz, 25oz machines, Day/Night Shift, Good vs Bad/Cut)
+export interface ProductionEntry {
+  id: string;
+  date: string;
+  machineName: string;
+  shift: 'day' | 'night';
+  dieName: string;
+  operator1: string;
+  operator2: string;
+  goodQty: number;
+  badQty: number;
+  netGoodQty: number;
+  linkedProductId?: string;
+  syncedToStock?: boolean;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+// Return Casing / Damage / Money Less
+export interface ReturnDamageEntry {
+  id: string;
+  customerId?: string;
+  partyName: string;
+  partyAddress: string;
+  partyPhone: string;
+  orderCode?: string;
+  productId?: string;
+  productDescription: string;
+  qty: number;
+  rate: number;
+  totalAmount: number;
+  mode: 'money_less' | 'replacement';
+  date: string;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+// Custom Making Orders (Party/Company Mold or Custom Batch Production Orders)
+export interface MakingOrderPayment {
+  id: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  bankName?: string;
+  senderNumber?: string;
+  trxId?: string;
+  date: string;
+  note?: string;
+  recordedBy: string;
+}
+
+export interface MakingOrder {
+  id: string;
+  companyName: string;
+  address: string;
+  phone: string;
+  productDescription: string;
+  qty: number;
+  rate: number;
+  totalAmount: number;
+  paidAmount: number;
+  dueAmount: number;
+  status: 'Pending' | 'In Progress' | 'Completed' | 'Delivered';
+  payments: MakingOrderPayment[];
+  date: string;
+  note?: string;
+  recordedBy: string;
+  createdAt: string;
 }
 
 // Bank Loan Tracker
@@ -244,7 +365,10 @@ export interface StockMovement {
 }
 
 export type ExpenseCategory =
+  | 'ডাইশ ও মেশিন'
+  | 'ওয়ার্কশপ'
   | 'ওয়ার্কশপ ও গোডাউন'
+  | 'লোড-আনলোড মজুরি'
   | 'চা-নাস্তা আপ্যায়ন'
   | 'বিদ্যুৎ বিল'
   | 'ঘর ভাড়া'
@@ -256,11 +380,17 @@ export type ExpenseCategory =
 export interface Expense {
   id: string;
   category: ExpenseCategory;
+  subType?: string;
   title: string;
   amount: number;
+  paymentMethod?: PaymentMethod;
+  bankName?: string;
+  senderNumber?: string;
+  trxId?: string;
   date: string;
   note?: string;
   recordedBy: string;
+  createdAt?: string;
 }
 
 export interface Customer {
@@ -272,7 +402,7 @@ export interface Customer {
   defaultZone: DeliveryZone;
   totalOrders: number;
   totalSpent: number;
-  bakiBalance: number; // Current receivable due
+  bakiBalance: number;
   lastOrderAt: string;
 }
 
@@ -294,11 +424,43 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type DeletedEntityType =
+  | 'order'
+  | 'expense'
+  | 'raw_material'
+  | 'van_log'
+  | 'load_unload'
+  | 'production'
+  | 'return_damage'
+  | 'making_order'
+  | 'product'
+  | 'baki_txn';
+
+export interface DeletedRecord {
+  id: string;
+  entityType: DeletedEntityType;
+  label: string;
+  summary: string;
+  data: Record<string, unknown>;
+  deletedBy: string;
+  deletedRole: UserRole;
+  deletedAt: string;
+}
+
+export interface UserPermissions {
+  canDelete: boolean;
+  canViewReports: boolean;
+  canManageSettings: boolean;
+  canRestoreDeleted: boolean;
+  canManageUsers: boolean;
+}
+
 export interface TeamAccessMember {
   email: string;
   name: string;
   role: UserRole;
   active: boolean;
+  permissions?: UserPermissions;
 }
 
 export interface StoreSettings {
@@ -307,6 +469,7 @@ export interface StoreSettings {
   motto: string;
   tagline: string;
   phone: string;
+  managerPhone: string;
   whatsapp: string;
   address: string;
   chawkAddress: string;
@@ -315,6 +478,10 @@ export interface StoreSettings {
   insideDhakaFee: number;
   outsideDhakaFee: number;
   transportBookingFee: number;
+  openingCashBalance: number;
+  openingBankBalance: number;
+  openingPreviousBaki: number;
+  openingPreviousSupplierDue: number;
   bkashNumber: string;
   nagadNumber: string;
   rocketNumber: string;

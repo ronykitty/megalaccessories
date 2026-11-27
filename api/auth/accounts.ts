@@ -58,6 +58,13 @@ export default function handler(req: VercelReq, res: VercelRes) {
         name: 'Burhan Uddin Rony (Owner)',
         role: 'super_admin',
         active: true,
+        permissions: {
+          canDelete: true,
+          canViewReports: true,
+          canManageSettings: true,
+          canRestoreDeleted: true,
+          canManageUsers: true,
+        },
         hasPasscode: true,
       },
       {
@@ -65,6 +72,13 @@ export default function handler(req: VercelReq, res: VercelRes) {
         name: 'Atiqur Rahman (Manager)',
         role: 'manager',
         active: true,
+        permissions: {
+          canDelete: true,
+          canViewReports: true,
+          canManageSettings: false,
+          canRestoreDeleted: false,
+          canManageUsers: false,
+        },
         hasPasscode: true,
       },
     ],

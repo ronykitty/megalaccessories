@@ -18,7 +18,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 }) => {
   const { reviews, addReview, addToCart, wishlist, toggleWishlist, settings } = useStore();
   const [selectedColor, setSelectedColor] = useState<string>(product?.colors[0] ?? 'Standard');
-  const [qty, setQty] = useState<number>(1);
+  const [qtyInput, setQtyInput] = useState<string>('1');
+  const qty = Math.max(1, Math.floor(Number(qtyInput) || 1));
   const [activeTab, setActiveTab] = useState<'specs' | 'reviews'>('specs');
   const [reviewName, setReviewName] = useState('');
   const [reviewLocation, setReviewLocation] = useState('Dhaka');
@@ -185,7 +186,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <div className="flex items-center border border-slate-300 rounded-lg bg-white">
                   <button
                     type="button"
-                    onClick={() => setQty((q) => Math.max(1, q - 1))}
+                    onClick={() => setQtyInput(String(Math.max(1, qty - 1)))}
                     aria-label="Decrease quantity"
                     className="w-10 h-11 flex items-center justify-center text-slate-600 hover:text-slate-900"
                   >
@@ -195,13 +196,18 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     type="number"
                     min={1}
                     max={Math.max(1, product.stockQty)}
-                    value={qty}
-                    onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-14 text-center font-mono tabular-nums text-sm font-semibold text-slate-900 focus:outline-none"
+                    value={qtyInput}
+                    onChange={(e) => setQtyInput(e.target.value)}
+                    onBlur={() =>
+                      setQtyInput(
+                        String(Math.min(Math.max(1, product.stockQty), Math.max(1, Number(qtyInput) || 1)))
+                      )
+                    }
+                    className="w-16 text-center font-mono tabular-nums text-sm font-semibold text-slate-900 focus:outline-none"
                   />
                   <button
                     type="button"
-                    onClick={() => setQty((q) => Math.min(Math.max(1, product.stockQty), q + 1))}
+                    onClick={() => setQtyInput(String(Math.min(Math.max(1, product.stockQty), qty + 1)))}
                     aria-label="Increase quantity"
                     className="w-10 h-11 flex items-center justify-center text-slate-600 hover:text-slate-900"
                   >
@@ -238,7 +244,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               {qty < product.minWholesaleQty && (
                 <button
                   type="button"
-                  onClick={() => setQty(product.minWholesaleQty)}
+                  onClick={() => setQtyInput(String(product.minWholesaleQty))}
                   className="mt-2.5 text-xs font-medium text-teal-700 hover:text-teal-900 underline underline-offset-2"
                 >
                   Switch to Wholesale Pack ({product.minWholesaleQty} {product.unitType} at{' '}

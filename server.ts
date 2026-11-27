@@ -73,7 +73,7 @@ async function startServer() {
   });
 
   app.get('/api/auth/accounts', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    if (req.user?.role !== 'super_admin') {
+    if (req.user?.role !== 'super_admin' && !req.user?.permissions?.canManageUsers) {
       res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন ইউজার তালিকা দেখতে পারবেন।' });
       return;
     }
@@ -83,17 +83,18 @@ async function startServer() {
         name: a.name,
         role: a.role,
         active: a.active,
+        permissions: a.permissions,
         hasPasscode: Boolean(a.passHash),
       })),
     });
   });
 
   app.post('/api/auth/manage-account', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    if (req.user?.role !== 'super_admin') {
+    if (req.user?.role !== 'super_admin' && !req.user?.permissions?.canManageUsers) {
       res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন (burhanuddinrony@gmail.com) ইউজার এক্সেস পরিবর্তন করতে পারবেন।' });
       return;
     }
-    const { email, name, role, passcode, active } = req.body ?? {};
+    const { email, name, role, passcode, active, permissions } = req.body ?? {};
     if (typeof email !== 'string' || !email.includes('@')) {
       res.status(400).json({ error: 'সঠিক ইমেইল দিন।' });
       return;
@@ -112,12 +113,39 @@ async function startServer() {
       return;
     }
 
+    const basePerms = existing?.permissions ?? {
+      canDelete: validRole !== 'staff',
+      canViewReports: validRole !== 'staff',
+      canManageSettings: validRole === 'super_admin',
+      canRestoreDeleted: validRole === 'super_admin',
+      canManageUsers: validRole === 'super_admin',
+    };
+    const nextPermissions =
+      cleanEmail === SUPER_ADMIN_EMAIL
+        ? {
+            canDelete: true,
+            canViewReports: true,
+            canManageSettings: true,
+            canRestoreDeleted: true,
+            canManageUsers: true,
+          }
+        : permissions && typeof permissions === 'object'
+          ? {
+              canDelete: Boolean(permissions.canDelete),
+              canViewReports: Boolean(permissions.canViewReports),
+              canManageSettings: Boolean(permissions.canManageSettings),
+              canRestoreDeleted: Boolean(permissions.canRestoreDeleted),
+              canManageUsers: Boolean(permissions.canManageUsers),
+            }
+          : basePerms;
+
     accountsStore.set(cleanEmail, {
       email: cleanEmail,
       name: typeof name === 'string' && name.trim() ? name.trim() : existing?.name ?? cleanEmail.split('@')[0],
       role: cleanEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : validRole,
       passHash: nextHash,
       active: typeof active === 'boolean' ? active : true,
+      permissions: nextPermissions,
     });
 
     res.json({
@@ -127,6 +155,7 @@ async function startServer() {
         name: a.name,
         role: a.role,
         active: a.active,
+        permissions: a.permissions,
         hasPasscode: Boolean(a.passHash),
       })),
     });

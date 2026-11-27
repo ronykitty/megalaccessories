@@ -1,64 +1,130 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Building2,
   Camera,
-  Coffee,
+  CheckCircle2,
+  Cog,
+  Edit3,
   Factory,
   Landmark,
+  PackageOpen,
   Plus,
+  Trash2,
   Truck,
   User,
   Wrench,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { LOGO_ICON_512 } from '../../data/seedData';
-import type { ExpenseCategory, PaymentMethod } from '../../types';
-import { formatBDT } from '../../utils/format';
+import {
+  BD_BANKS,
+  DICE_MACHINE_TYPES,
+  LOAD_UNLOAD_MATERIALS,
+  LOGO_ICON_512,
+  WORKSHOP_WORK_TYPES,
+} from '../../data/seedData';
+import type { ExpenseCategory, PaymentMethod, VanDriver } from '../../types';
+import { formatBDT, formatDateTime } from '../../utils/format';
 
 export const FactoryExpensesTab: React.FC = () => {
   const {
     rawMaterials,
     vanDrivers,
     vanLogs,
+    loadUnloadLogs,
     expenses,
     bankLoans,
+    staffMembers,
+    authUser,
     addRawMaterialPurchase,
     addVanDriver,
+    updateVanDriver,
     recordVanDelivery,
+    addLoadUnloadEntry,
     addExpense,
     addBankLoan,
     recordLoanPayment,
+    archiveAndDeleteRecord,
   } = useStore();
 
-  const [subTab, setSubTab] = useState<'raw' | 'van' | 'workshop' | 'monthly' | 'boss'>('raw');
+  const canDelete =
+    authUser?.role === 'super_admin' ||
+    authUser?.role === 'manager' ||
+    Boolean(authUser?.permissions?.canDelete);
 
-  // Raw Material State
+  const [subTab, setSubTab] = useState<
+    'raw' | 'load_unload' | 'workshop' | 'dice_machine' | 'van' | 'monthly' | 'boss'
+  >('raw');
+  const [feedback, setFeedback] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // 1. Raw Material State (string-backed numeric inputs + previousDue)
   const [matName, setMatName] = useState('ভার্জিন পিপি দানা (PP Granules)');
   const [matSup, setMatSup] = useState('');
-  const [matKg, setMatKg] = useState(100);
-  const [matRate, setMatRate] = useState(160);
-  const [matPaid, setMatPaid] = useState(0);
+  const [matKgInput, setMatKgInput] = useState('100');
+  const [matRateInput, setMatRateInput] = useState('160');
+  const [matPrevDueInput, setMatPrevDueInput] = useState('0');
+  const [matPaidInput, setMatPaidInput] = useState('');
   const [matMethod, setMatMethod] = useState<PaymentMethod>('Cash');
+  const [matBankName, setMatBankName] = useState(BD_BANKS[0]);
+  const [matSenderNum, setMatSenderNum] = useState('');
+  const [matTrxId, setMatTrxId] = useState('');
   const [matDate, setMatDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [matNote, setMatNote] = useState('');
 
-  // Van Driver Delivery State
-  const [selDriverId, setSelDriverId] = useState(vanDrivers[0]?.id ?? '');
-  const [vanDate, setVanDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [vanPieces, setVanPieces] = useState(150);
-  const [vanPaid, setVanPaid] = useState('');
-  const [vanNote, setVanNote] = useState('');
-  const [newDriverName, setNewDriverName] = useState('');
-  const [newDriverPhone, setNewDriverPhone] = useState('');
-  const [newDriverRate, setNewDriverRate] = useState(2.5);
-  const [newDriverPhoto, setNewDriverPhoto] = useState('');
+  // 2. Load / Unload Labor State
+  const [luMode, setLuMode] = useState<'load' | 'unload'>('unload');
+  const [luParty, setLuParty] = useState('');
+  const [luMatPreset, setLuMatPreset] = useState<string>(LOAD_UNLOAD_MATERIALS[0]);
+  const [luCustomMat, setLuCustomMat] = useState('');
+  const [luQtyInput, setLuQtyInput] = useState('');
+  const [luRateInput, setLuRateInput] = useState('5');
+  const [luMethod, setLuMethod] = useState<PaymentMethod>('Cash');
+  const [luBankName, setLuBankName] = useState(BD_BANKS[0]);
+  const [luStaffIds, setLuStaffIds] = useState<string[]>([]);
+  const [luManualHelpers, setLuManualHelpers] = useState('');
+  const [luDate, setLuDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [luNote, setLuNote] = useState('');
 
-  // Workshop / Tea / Monthly / Boss Expense State
-  const [expCat, setExpCat] = useState<ExpenseCategory>('ওয়ার্কশপ ও গোডাউন');
+  // 3 & 4 & 6 & 7. Expenses State (Workshop / Dice & Machine / Monthly / Boss)
+  const [wsSubType, setWsSubType] = useState<string>(WORKSHOP_WORK_TYPES[0]);
+  const [wsCustomSub, setWsCustomSub] = useState('');
+  const [dmSubType, setDmSubType] = useState<string>(DICE_MACHINE_TYPES[0]);
+  const [dmCustomSub, setDmCustomSub] = useState('');
+  const [expCat, setExpCat] = useState<ExpenseCategory>('বিদ্যুৎ বিল');
   const [expTitle, setExpTitle] = useState('');
-  const [expAmount, setExpAmount] = useState('');
+  const [expAmountInput, setExpAmountInput] = useState('');
+  const [expPayMethod, setExpPayMethod] = useState<PaymentMethod>('Cash');
+  const [expBankName, setExpBankName] = useState(BD_BANKS[0]);
   const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [expNote, setExpNote] = useState('');
+
+  // 5. Van Driver Delivery & Per-Product Rate State
+  const [selDriverId, setSelDriverId] = useState(vanDrivers[0]?.id ?? '');
+  const [vanEntryType, setVanEntryType] = useState<'delivery' | 'advance'>('delivery');
+  const [vanDate, setVanDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [vanDoubleInput, setVanDoubleInput] = useState('');
+  const [vanSingleInput, setVanSingleInput] = useState('');
+  const [van7InchInput, setVan7InchInput] = useState('');
+  const [van4InchInput, setVan4InchInput] = useState('');
+  const [vanOtherName, setVanOtherName] = useState('');
+  const [vanOtherQtyInput, setVanOtherQtyInput] = useState('');
+  const [vanOtherRateInput, setVanOtherRateInput] = useState('');
+  const [vanCourierLoc, setVanCourierLoc] = useState('');
+  const [vanPaidInput, setVanPaidInput] = useState('');
+  const [vanNote, setVanNote] = useState('');
+
+  // Edit Van Driver Rates
+  const [editingDriver, setEditingDriver] = useState<VanDriver | null>(null);
+  const [drvDoubleRate, setDrvDoubleRate] = useState('');
+  const [drvSingleRate, setDrvSingleRate] = useState('');
+  const [drv7Rate, setDrv7Rate] = useState('');
+  const [drv4Rate, setDrv4Rate] = useState('');
+
+  // Add Van Driver
+  const [newDriverName, setNewDriverName] = useState('');
+  const [newDriverPhone, setNewDriverPhone] = useState('');
+  const [newDriverRateInput, setNewDriverRateInput] = useState('2.5');
+  const [newDriverPhoto, setNewDriverPhoto] = useState('');
 
   // Bank Loan Payment State
   const [loanPayAmount, setLoanPayAmount] = useState('');
@@ -67,76 +133,298 @@ export const FactoryExpensesTab: React.FC = () => {
   const [newLoanTotal, setNewLoanTotal] = useState('');
   const [newLoanEmi, setNewLoanEmi] = useState('');
 
-  const selectedDriver = vanDrivers.find((d) => d.id === selDriverId) ?? vanDrivers[0];
-  const calcVanWage = selectedDriver ? Math.round(vanPieces * selectedDriver.ratePerPiece) : 0;
+  const showToast = (msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(''), 3200);
+  };
+
+  // Raw Material calculations
+  const matKg = Math.max(0, Number(matKgInput) || 0);
+  const matRate = Math.max(0, Number(matRateInput) || 0);
+  const matPrevDue = Math.max(0, Number(matPrevDueInput) || 0);
+  const matPaid = Math.max(0, Number(matPaidInput) || 0);
+  const matSubtotal = Math.round(matKg * matRate);
+  const matTotal = matSubtotal + matPrevDue;
+  const matDue = Math.max(0, matTotal - matPaid);
 
   const handleRawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const total = Math.round(matKg * matRate);
+    if (!matName.trim() || matKg <= 0) return;
     addRawMaterialPurchase({
       materialName: matName.trim(),
       supplierName: matSup.trim() || 'স্থানীয় সাপ্লায়ার',
       qtyKg: matKg,
       ratePerKg: matRate,
-      totalCost: total,
+      previousDue: matPrevDue,
+      totalCost: matTotal,
       paidAmount: matPaid,
-      dueAmount: Math.max(0, total - matPaid),
+      dueAmount: matDue,
       paymentMethod: matMethod,
+      bankName: matMethod === 'Bank' ? matBankName : undefined,
+      senderNumber:
+        matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket'
+          ? matSenderNum.trim() || undefined
+          : undefined,
+      trxId: matTrxId.trim() || undefined,
       date: matDate,
       note: matNote.trim(),
     });
+    setMatPrevDueInput('0');
+    setMatPaidInput('');
+    setMatSenderNum('');
+    setMatTrxId('');
     setMatNote('');
-    setMatPaid(0);
+    showToast('কাঁচামাল/পাউডার ক্রয় হিসাব সেভ করা হয়েছে।');
   };
+
+  // Load/Unload calculations
+  const luQty = Math.max(0, Number(luQtyInput) || 0);
+  const luRate = Math.max(0, Number(luRateInput) || 0);
+  const luTotalWage = Math.round(luQty * luRate);
+  const luPerStaff = luStaffIds.length > 0 ? Math.round(luTotalWage / luStaffIds.length) : 0;
+
+  const toggleLuStaff = (id: string) => {
+    setLuStaffIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleLoadUnloadSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const material = luMatPreset === '__custom__' ? luCustomMat.trim() : luMatPreset;
+    if (!luParty.trim() || !material || luQty <= 0) return;
+    const selectedNames = staffMembers
+      .filter((s) => luStaffIds.includes(s.id))
+      .map((s) => s.name);
+
+    addLoadUnloadEntry({
+      mode: luMode,
+      partyName: luParty.trim(),
+      materialType: material,
+      qty: luQty,
+      ratePerUnit: luRate,
+      totalWage: luTotalWage,
+      paymentMethod: luMethod,
+      bankName: luMethod === 'Bank' ? luBankName : undefined,
+      staffIds: luStaffIds,
+      staffNames: selectedNames,
+      manualHelpers: luManualHelpers.trim() || undefined,
+      date: luDate,
+      note: luNote.trim(),
+    });
+    setLuParty('');
+    setLuQtyInput('');
+    setLuStaffIds([]);
+    setLuManualHelpers('');
+    setLuNote('');
+    showToast(
+      `গাড়ি ${luMode === 'load' ? 'লোড' : 'আনলোড'} মজুরি (${formatBDT(luTotalWage)}) সংরক্ষণ হয়েছে।`
+    );
+  };
+
+  // Van Driver Calculations
+  const selectedDriver = vanDrivers.find((d) => d.id === selDriverId) ?? vanDrivers[0];
+  const dQty = Math.max(0, Number(vanDoubleInput) || 0);
+  const sQty = Math.max(0, Number(vanSingleInput) || 0);
+  const sevenQty = Math.max(0, Number(van7InchInput) || 0);
+  const fourQty = Math.max(0, Number(van4InchInput) || 0);
+  const oQty = Math.max(0, Number(vanOtherQtyInput) || 0);
+  const oRate = Math.max(0, Number(vanOtherRateInput) || 0);
+  const totalVanPieces = dQty + sQty + sevenQty + fourQty + oQty;
+
+  const rDouble = selectedDriver?.rateDouble ?? selectedDriver?.ratePerPiece ?? 3;
+  const rSingle = selectedDriver?.rateSingle ?? selectedDriver?.ratePerPiece ?? 2.5;
+  const r7 = selectedDriver?.rate7Inch ?? selectedDriver?.ratePerPiece ?? 2;
+  const r4 = selectedDriver?.rate4Inch ?? selectedDriver?.ratePerPiece ?? 1.5;
+
+  const calcVanWage =
+    vanEntryType === 'advance'
+      ? 0
+      : Math.round(dQty * rDouble + sQty * rSingle + sevenQty * r7 + fourQty * r4 + oQty * oRate);
+
+  const vanDriverBalances = useMemo(() => {
+    const map = new Map<string, { pieces: number; earned: number; paid: number; unpaid: number }>();
+    vanDrivers.forEach((d) => {
+      const logs = vanLogs.filter((l) => l.driverId === d.id);
+      const pieces = logs.reduce((s, l) => s + l.piecesDelivered, 0);
+      const earned = logs.reduce((s, l) => s + l.totalWage, 0);
+      const paid = logs.reduce((s, l) => s + l.paidAmount, 0);
+      map.set(d.id, { pieces, earned, paid, unpaid: earned - paid });
+    });
+    return map;
+  }, [vanDrivers, vanLogs]);
 
   const handleVanSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDriver) return;
-    const paidNum = vanPaid === '' ? calcVanWage : Number(vanPaid) || 0;
+    if (vanEntryType === 'advance') {
+      const adv = Math.max(0, Number(vanPaidInput) || 0);
+      if (adv <= 0) return;
+      recordVanDelivery({
+        driverId: selectedDriver.id,
+        driverName: selectedDriver.name,
+        entryType: 'advance',
+        date: vanDate,
+        piecesDelivered: 0,
+        ratePerPiece: selectedDriver.ratePerPiece,
+        totalWage: 0,
+        paidAmount: adv,
+        courierLocation: vanCourierLoc.trim() || undefined,
+        note: vanNote.trim() || 'অগ্রিম টাকা গ্রহণ',
+      });
+      setVanPaidInput('');
+      setVanNote('');
+      showToast(`${selectedDriver.name}-এর নামে ${formatBDT(adv)} অগ্রিম যুক্ত হয়েছে।`);
+      return;
+    }
+
+    if (totalVanPieces <= 0) return;
+    const paidNum = vanPaidInput === '' ? calcVanWage : Math.max(0, Number(vanPaidInput) || 0);
     recordVanDelivery({
       driverId: selectedDriver.id,
       driverName: selectedDriver.name,
+      entryType: 'delivery',
       date: vanDate,
-      piecesDelivered: vanPieces,
+      piecesDelivered: totalVanPieces,
+      doubleQty: dQty || undefined,
+      singleQty: sQty || undefined,
+      sevenInchQty: sevenQty || undefined,
+      fourInchQty: fourQty || undefined,
+      otherItemName: vanOtherName.trim() || undefined,
+      otherQty: oQty || undefined,
+      otherRate: oRate || undefined,
+      courierLocation: vanCourierLoc.trim() || undefined,
       ratePerPiece: selectedDriver.ratePerPiece,
       totalWage: calcVanWage,
       paidAmount: paidNum,
       note: vanNote.trim() || 'দৈনিক মাল ডেলিভারি',
     });
-    setVanPaid('');
+    setVanDoubleInput('');
+    setVanSingleInput('');
+    setVan7InchInput('');
+    setVan4InchInput('');
+    setVanOtherName('');
+    setVanOtherQtyInput('');
+    setVanOtherRateInput('');
+    setVanCourierLoc('');
+    setVanPaidInput('');
     setVanNote('');
+    showToast(`${selectedDriver.name}-এর ডেলিভারি হিসাব সংরক্ষিত হয়েছে।`);
+  };
+
+  const handleWeeklyClear = (drv: VanDriver, unpaid: number) => {
+    if (unpaid <= 0) return;
+    recordVanDelivery({
+      driverId: drv.id,
+      driverName: drv.name,
+      entryType: 'weekly_clear',
+      date: new Date().toISOString().slice(0, 10),
+      piecesDelivered: 0,
+      ratePerPiece: drv.ratePerPiece,
+      totalWage: 0,
+      paidAmount: unpaid,
+      note: 'সাপ্তাহিক বিল সম্পূর্ণ ক্লিয়ার',
+    });
+    showToast(`${drv.name}-এর বকেয়া ${formatBDT(unpaid)} ক্লিয়ার করা হয়েছে।`);
+  };
+
+  const handleSaveDriverRates = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingDriver) return;
+    updateVanDriver(editingDriver.id, {
+      rateDouble: Number(drvDoubleRate) || editingDriver.ratePerPiece,
+      rateSingle: Number(drvSingleRate) || editingDriver.ratePerPiece,
+      rate7Inch: Number(drv7Rate) || editingDriver.ratePerPiece,
+      rate4Inch: Number(drv4Rate) || editingDriver.ratePerPiece,
+    });
+    setEditingDriver(null);
+    showToast('ড্রাইভারের প্রোডাক্ট ভিত্তিক পিস রেট আপডেট হয়েছে।');
   };
 
   const handleAddDriver = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDriverName.trim() || !newDriverPhone.trim()) return;
+    const baseRate = Number(newDriverRateInput) || 2.5;
     addVanDriver({
       name: newDriverName.trim(),
       phone: newDriverPhone.trim(),
       address: 'ঢাকা',
-      ratePerPiece: Number(newDriverRate) || 2.5,
+      ratePerPiece: baseRate,
+      rateDouble: baseRate + 0.5,
+      rateSingle: baseRate,
+      rate7Inch: Math.max(1, baseRate - 0.5),
+      rate4Inch: Math.max(1, baseRate - 1),
       photoUrl: newDriverPhoto || LOGO_ICON_512,
       active: true,
     });
     setNewDriverName('');
     setNewDriverPhone('');
     setNewDriverPhoto('');
+    showToast('নতুন ভ্যান চালক যুক্ত হয়েছে।');
   };
 
-  const handleExpenseAdd = (category: ExpenseCategory, e: React.FormEvent) => {
+  const handleExpenseSubmit = (
+    category: ExpenseCategory,
+    subTypeVal: string | undefined,
+    e: React.FormEvent
+  ) => {
     e.preventDefault();
-    const amt = Number(expAmount);
+    const amt = Number(expAmountInput);
     if (!expTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
     addExpense({
       category,
+      subType: subTypeVal,
       title: expTitle.trim(),
       amount: amt,
+      paymentMethod: expPayMethod,
+      bankName: expPayMethod === 'Bank' ? expBankName : undefined,
       date: expDate,
       note: expNote.trim(),
     });
     setExpTitle('');
-    setExpAmount('');
+    setExpAmountInput('');
     setExpNote('');
+    showToast(`${category} খাতে ${formatBDT(amt)} খরচ সংরক্ষণ হয়েছে।`);
+  };
+
+  const activeStaff = staffMembers.filter((s) => s.active);
+
+  const renderDeleteButton = (
+    entityType: 'raw_material' | 'load_unload' | 'expense' | 'van_log',
+    id: string
+  ) => {
+    if (!canDelete) return null;
+    if (confirmDeleteId === id) {
+      return (
+        <span className="inline-flex items-center gap-1 ml-1">
+          <button
+            type="button"
+            onClick={() => {
+              archiveAndDeleteRecord(entityType, id);
+              setConfirmDeleteId(null);
+            }}
+            className="px-2 py-0.5 bg-rose-700 text-white rounded text-[10px]"
+          >
+            নিশ্চিত
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteId(null)}
+            className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
+          >
+            না
+          </button>
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirmDeleteId(id)}
+        title="আর্কাইভ ডিলিট"
+        className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex ml-1"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    );
   };
 
   return (
@@ -144,7 +432,7 @@ export const FactoryExpensesTab: React.FC = () => {
       <div>
         <h1 className="text-xl font-bold text-slate-900">কারখানা, ভ্যানগাড়ি ও ব্যয় হিসাব</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          কাঁচামাল/পাউডার ক্রয়, ৩+ ভ্যান চালকের দৈনিক হিসাব, ওয়ার্কশপ, চা-নাস্তা, বিদ্যুৎ, ভাড়া, ব্যাংক লোন ও বসের খরচ
+          কাঁচামাল/পাউডার (পূর্বের বাকি সহ), গাড়ি লোড-আনলোড (৳৫), ওয়ার্কশপ, ডাইশ ও মেশিন, ভ্যান চালক, মাসিক বিল, ব্যাংক লোন ও বসের খরচ
         </p>
       </div>
 
@@ -153,9 +441,11 @@ export const FactoryExpensesTab: React.FC = () => {
         {(
           [
             { id: 'raw', label: 'কাঁচামাল / পাউডার', icon: <Factory className="w-3.5 h-3.5" /> },
-            { id: 'van', label: 'ভ্যানগাড়ির হিসাব', icon: <Truck className="w-3.5 h-3.5" /> },
-            { id: 'workshop', label: 'ওয়ার্কশপ ও চা-নাস্তা', icon: <Wrench className="w-3.5 h-3.5" /> },
-            { id: 'monthly', label: 'বিদ্যুৎ, ভাড়া ও ব্যাংক লোন', icon: <Landmark className="w-3.5 h-3.5" /> },
+            { id: 'load_unload', label: 'গাড়ি লোড/আনলোড (৳৫)', icon: <PackageOpen className="w-3.5 h-3.5" /> },
+            { id: 'workshop', label: 'ওয়ার্কশপ', icon: <Wrench className="w-3.5 h-3.5" /> },
+            { id: 'dice_machine', label: 'ডাইশ ও মেশিন', icon: <Cog className="w-3.5 h-3.5" /> },
+            { id: 'van', label: 'ভ্যানগাড়ির ৩ ড্রাইভার', icon: <Truck className="w-3.5 h-3.5" /> },
+            { id: 'monthly', label: 'বিদ্যুৎ, ভাড়া, চা ও লোন', icon: <Landmark className="w-3.5 h-3.5" /> },
             { id: 'boss', label: 'বসের খরচ', icon: <User className="w-3.5 h-3.5" /> },
           ] as const
         ).map((t) => (
@@ -164,11 +454,9 @@ export const FactoryExpensesTab: React.FC = () => {
             type="button"
             onClick={() => {
               setSubTab(t.id);
-              if (t.id === 'workshop') setExpCat('ওয়ার্কশপ ও গোডাউন');
               if (t.id === 'monthly') setExpCat('বিদ্যুৎ বিল');
-              if (t.id === 'boss') setExpCat('বসের খরচ');
             }}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 whitespace-nowrap ${
               subTab === t.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
             }`}
           >
@@ -178,10 +466,17 @@ export const FactoryExpensesTab: React.FC = () => {
         ))}
       </div>
 
+      {feedback && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 font-medium flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
       {/* 1. Raw Materials & Powder */}
       {subTab === 'raw' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900">কাঁচামাল ও পাউডার ক্রয় এন্ট্রি</h2>
             <form onSubmit={handleRawSubmit} className="space-y-2.5 text-xs">
               <input
@@ -205,8 +500,8 @@ export const FactoryExpensesTab: React.FC = () => {
                     type="number"
                     min={1}
                     required
-                    value={matKg}
-                    onChange={(e) => setMatKg(Number(e.target.value))}
+                    value={matKgInput}
+                    onChange={(e) => setMatKgInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -215,32 +510,55 @@ export const FactoryExpensesTab: React.FC = () => {
                   <input
                     type="number"
                     min={0}
+                    step="0.01"
                     required
-                    value={matRate}
-                    onChange={(e) => setMatRate(Number(e.target.value))}
+                    value={matRateInput}
+                    onChange={(e) => setMatRateInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">মোট বিল</span>
+                  <span className="text-[10px] text-slate-500 block">আজকের মাল</span>
                   <div className="h-9 px-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center font-mono font-bold">
-                    {formatBDT(matKg * matRate)}
+                    {formatBDT(matSubtotal)}
                   </div>
                 </div>
               </div>
+
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <span className="text-[10px] text-slate-500 block">নগদ জমা (৳)</span>
+                  <span className="text-[10px] text-slate-500 block">পূর্বের বাকি (৳)</span>
                   <input
                     type="number"
                     min={0}
-                    value={matPaid}
-                    onChange={(e) => setMatPaid(Number(e.target.value))}
+                    placeholder="0"
+                    value={matPrevDueInput}
+                    onChange={(e) => setMatPrevDueInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">মাধ্যম</span>
+                  <span className="text-[10px] text-slate-500 block">সর্বমোট বিল</span>
+                  <div className="h-9 px-2.5 bg-blue-50 border border-blue-200 text-blue-950 rounded-lg flex items-center font-mono font-bold">
+                    {formatBDT(matTotal)}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">নগদ/ব্যাংক জমা</span>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="0"
+                    value={matPaidInput}
+                    onChange={(e) => setMatPaidInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">পেমেন্ট মাধ্যম</span>
                   <select
                     value={matMethod}
                     onChange={(e) => setMatMethod(e.target.value as PaymentMethod)}
@@ -249,6 +567,8 @@ export const FactoryExpensesTab: React.FC = () => {
                     <option value="Cash">Cash</option>
                     <option value="Bank">Bank</option>
                     <option value="bKash">bKash</option>
+                    <option value="Nagad">Nagad</option>
+                    <option value="Rocket">Rocket</option>
                   </select>
                 </div>
                 <div>
@@ -260,7 +580,53 @@ export const FactoryExpensesTab: React.FC = () => {
                     className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">অবশিষ্ট বাকি</span>
+                  <div className="h-9 px-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg flex items-center font-mono font-bold">
+                    {formatBDT(matDue)}
+                  </div>
+                </div>
               </div>
+
+              {matMethod === 'Bank' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={matBankName}
+                    onChange={(e) => setMatBankName(e.target.value)}
+                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {BD_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    placeholder="চেক / রেফারেন্স নং"
+                    value={matTrxId}
+                    onChange={(e) => setMatTrxId(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              )}
+
+              {(matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket') && (
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    placeholder={`${matMethod} নাম্বার`}
+                    value={matSenderNum}
+                    onChange={(e) => setMatSenderNum(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                  <input
+                    placeholder="TrxID"
+                    value={matTrxId}
+                    onChange={(e) => setMatTrxId(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono uppercase"
+                  />
+                </div>
+              )}
+
               <input
                 placeholder="নোট (বস্তা সংখ্যা বা গাড়ি ভাড়া)"
                 value={matNote}
@@ -277,130 +643,905 @@ export const FactoryExpensesTab: React.FC = () => {
           </div>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                  <tr>
+                    <th className="py-3 px-4">তারিখ ও কাঁচামাল</th>
+                    <th className="py-3 px-3 text-right">কেজি × দর</th>
+                    <th className="py-3 px-3 text-right">মোট (পূর্বের বাকি সহ)</th>
+                    <th className="py-3 px-4 text-right">জমা / বাকি</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rawMaterials.map((rm) => (
+                    <tr key={rm.id} className="border-b border-slate-100">
+                      <td className="py-3 px-4">
+                        <span className="font-semibold text-slate-900 block">{rm.materialName}</span>
+                        <span className="text-[11px] text-slate-500 block">
+                          {rm.createdAt ? formatDateTime(rm.createdAt) : rm.date} · {rm.supplierName}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          মাধ্যম: {rm.paymentMethod}
+                          {rm.bankName ? ` (${rm.bankName})` : ''}
+                          {rm.trxId ? ` · Trx: ${rm.trxId}` : ''}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono">
+                        {rm.qtyKg} kg × ৳{rm.ratePerKg}
+                        {rm.previousDue > 0 && (
+                          <span className="block text-[10px] text-amber-700">
+                            +পূর্বের বাকি: {formatBDT(rm.previousDue)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-bold">
+                        {formatBDT(rm.totalCost)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                        <span className="text-emerald-700 block">জমা: {formatBDT(rm.paidAmount)}</span>
+                        {rm.dueAmount > 0 && (
+                          <span className="text-rose-700 font-bold">বাকি: {formatBDT(rm.dueAmount)}</span>
+                        )}
+                        <div className="mt-1">{renderDeleteButton('raw_material', rm.id)}</div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Car Load / Unload Labor (৳5 default) */}
+      {subTab === 'load_unload' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+            <h2 className="text-sm font-bold text-slate-900">
+              গাড়ি লোড / আনলোড মজুরি এন্ট্রি (স্টাফদের বেতনে যুক্ত হবে)
+            </h2>
+            <form onSubmit={handleLoadUnloadSubmit} className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setLuMode('unload')}
+                  className={`h-8 rounded-md font-semibold ${
+                    luMode === 'unload' ? 'bg-blue-900 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  গাড়ি আনলোড (Unload)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLuMode('load')}
+                  className={`h-8 rounded-md font-semibold ${
+                    luMode === 'load' ? 'bg-blue-900 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  গাড়ি লোড (Load)
+                </button>
+              </div>
+
+              <input
+                required
+                placeholder="পার্টি / গাড়ির নাম (যেমন: ঢাকা ট্রান্সপোর্ট)"
+                value={luParty}
+                onChange={(e) => setLuParty(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+
+              <div>
+                <span className="text-[10px] text-slate-500 block">মালের ধরন</span>
+                <select
+                  value={luMatPreset}
+                  onChange={(e) => setLuMatPreset(e.target.value)}
+                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
+                >
+                  {LOAD_UNLOAD_MATERIALS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ কাস্টম মালের নাম লিখুন</option>
+                </select>
+                {luMatPreset === '__custom__' && (
+                  <input
+                    required
+                    placeholder="মালের নাম লিখুন"
+                    value={luCustomMat}
+                    onChange={(e) => setLuCustomMat(e.target.value)}
+                    className="w-full h-9 px-2.5 mt-1.5 border border-slate-300 rounded-lg"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">পরিমাণ (বস্তা/পিস)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    placeholder="0"
+                    value={luQtyInput}
+                    onChange={(e) => setLuQtyInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">রেট / ইউনিট (৳)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    required
+                    value={luRateInput}
+                    onChange={(e) => setLuRateInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">মোট মজুরি</span>
+                  <div className="h-9 px-2.5 bg-blue-50 border border-blue-200 text-blue-950 rounded-lg flex items-center font-mono font-bold">
+                    {formatBDT(luTotalWage)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">পেমেন্ট মাধ্যম</span>
+                  <select
+                    value={luMethod}
+                    onChange={(e) => setLuMethod(e.target.value as PaymentMethod)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="Bank">Bank</option>
+                  </select>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">তারিখ</span>
+                  <input
+                    type="date"
+                    value={luDate}
+                    onChange={(e) => setLuDate(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+
+              {luMethod === 'Bank' && (
+                <select
+                  value={luBankName}
+                  onChange={(e) => setLuBankName(e.target.value)}
+                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {BD_BANKS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Multi-select Staff Checkboxes */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    যারা কাজ করেছে ({luStaffIds.length} জন) — জনপ্রতি:{' '}
+                    <span className="font-mono text-emerald-700">{formatBDT(luPerStaff)}</span>
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setLuStaffIds(activeStaff.map((s) => s.id))}
+                      className="text-blue-800 hover:underline font-medium"
+                    >
+                      সবাই
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLuStaffIds([])}
+                      className="text-slate-500 hover:underline"
+                    >
+                      ক্লিয়ার
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                  {activeStaff.map((s) => (
+                    <label
+                      key={s.id}
+                      className="flex items-center gap-1.5 text-[11px] bg-white px-2 py-1 rounded border border-slate-200 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={luStaffIds.includes(s.id)}
+                        onChange={() => toggleLuStaff(s.id)}
+                      />
+                      <span className="truncate">{s.name}</span>
+                    </label>
+                  ))}
+                </div>
+                <input
+                  placeholder="বাইরের লেবার থাকলে নাম (ঐচ্ছিক)"
+                  value={luManualHelpers}
+                  onChange={(e) => setLuManualHelpers(e.target.value)}
+                  className="w-full h-8 px-2.5 border border-slate-300 rounded bg-white"
+                />
+              </div>
+
+              <input
+                placeholder="নোট"
+                value={luNote}
+                onChange={(e) => setLuNote(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+
+              <button
+                type="submit"
+                className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+              >
+                লোড/আনলোড মজুরি সেভ করুন
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 font-bold text-xs text-slate-800">
+              গাড়ি লোড ও আনলোড তালিকা ({loadUnloadLogs.length} টি)
+            </div>
+            <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                  <tr>
+                    <th className="py-2.5 px-4">তারিখ ও পার্টি</th>
+                    <th className="py-2.5 px-3">মাল ও স্টাফ অংশগ্রহণ</th>
+                    <th className="py-2.5 px-4 text-right">মজুরি ও অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loadUnloadLogs.map((l) => (
+                    <tr key={l.id} className="border-b border-slate-100">
+                      <td className="py-2.5 px-4">
+                        <span className="font-semibold text-slate-900 block">
+                          [{l.mode === 'load' ? 'লোড' : 'আনলোড'}] {l.partyName}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {l.date} · {l.paymentMethod}
+                          {l.bankName ? ` (${l.bankName})` : ''}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span className="font-medium text-slate-800 block">
+                          {l.materialType} — {l.qty} × ৳{l.ratePerUnit}
+                        </span>
+                        <span className="text-[11px] text-emerald-700 block">
+                          {l.staffNames.length > 0
+                            ? `${l.staffNames.join(', ')} (জনপ্রতি ${formatBDT(Math.round(l.totalWage / l.staffNames.length))})`
+                            : l.manualHelpers || 'বাহিরের লেবার'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <span className="font-mono font-bold text-slate-900 mr-1">
+                          {formatBDT(l.totalWage)}
+                        </span>
+                        {renderDeleteButton('load_unload', l.id)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Dedicated Workshop Tab */}
+      {subTab === 'workshop' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-blue-900" />
+              ওয়ার্কশপ কাজের খরচ এন্ট্রি
+            </h2>
+            <form
+              onSubmit={(e) =>
+                handleExpenseSubmit(
+                  'ওয়ার্কশপ',
+                  wsSubType === '__custom__' ? wsCustomSub.trim() : wsSubType,
+                  e
+                )
+              }
+              className="space-y-2.5 text-xs"
+            >
+              <div>
+                <span className="text-[10px] text-slate-500 block">ওয়ার্কশপ কাজের ধরন</span>
+                <select
+                  value={wsSubType}
+                  onChange={(e) => setWsSubType(e.target.value)}
+                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                >
+                  {WORKSHOP_WORK_TYPES.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ কাস্টম কাজের নাম লিখুন</option>
+                </select>
+                {wsSubType === '__custom__' && (
+                  <input
+                    required
+                    placeholder="কাজের ধরন লিখুন"
+                    value={wsCustomSub}
+                    onChange={(e) => setWsCustomSub(e.target.value)}
+                    className="w-full h-9 px-2.5 mt-1.5 border border-slate-300 rounded-lg"
+                  />
+                )}
+              </div>
+
+              <input
+                required
+                placeholder="বিস্তারিত বিবরণ (যেমন: লেদ কাটিং, নজেল ফিটিং)"
+                value={expTitle}
+                onChange={(e) => setExpTitle(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  placeholder="টাকা (৳)"
+                  value={expAmountInput}
+                  onChange={(e) => setExpAmountInput(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="date"
+                  value={expDate}
+                  onChange={(e) => setExpDate(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={expPayMethod}
+                  onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
+                  className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="Bank">Bank</option>
+                </select>
+                <input
+                  placeholder="নোট"
+                  value={expNote}
+                  onChange={(e) => setExpNote(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              {expPayMethod === 'Bank' && (
+                <select
+                  value={expBankName}
+                  onChange={(e) => setExpBankName(e.target.value)}
+                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {BD_BANKS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="submit"
+                className="w-full h-10 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> ওয়ার্কশপ খরচ সেভ করুন
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="py-3 px-4">তারিখ ও কাঁচামাল</th>
-                  <th className="py-3 px-3 text-right">কেজি × দর</th>
-                  <th className="py-3 px-3 text-right">মোট</th>
-                  <th className="py-3 px-4 text-right">জমা / বাকি</th>
+                  <th className="py-3 px-4">তারিখ ও কাজের ধরন</th>
+                  <th className="py-3 px-3">বিবরণ</th>
+                  <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
                 </tr>
               </thead>
               <tbody>
-                {rawMaterials.map((rm) => (
-                  <tr key={rm.id} className="border-b border-slate-100">
-                    <td className="py-3 px-4">
-                      <span className="font-semibold text-slate-900 block">{rm.materialName}</span>
-                      <span className="text-[11px] text-slate-500">
-                        {rm.date} · {rm.supplierName}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono">
-                      {rm.qtyKg} kg × ৳{rm.ratePerKg}
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono font-bold">
-                      {formatBDT(rm.totalCost)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono">
-                      <span className="text-emerald-700 block">জমা: {formatBDT(rm.paidAmount)}</span>
-                      {rm.dueAmount > 0 && (
-                        <span className="text-rose-700 font-bold">বাকি: {formatBDT(rm.dueAmount)}</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {expenses
+                  .filter((x) => x.category === 'ওয়ার্কশপ' || x.category === 'ওয়ার্কশপ ও গোডাউন')
+                  .map((ex) => (
+                    <tr key={ex.id} className="border-b border-slate-100">
+                      <td className="py-3 px-4">
+                        <span className="font-semibold text-slate-900 block">
+                          {ex.subType || ex.category}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {ex.date} · {ex.paymentMethod || 'Cash'}
+                          {ex.bankName ? ` (${ex.bankName})` : ''}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-700">{ex.title}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
+                        {formatBDT(ex.amount)}
+                        {renderDeleteButton('expense', ex.id)}
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* 2. Van Drivers Daily Delivery Payroll */}
+      {/* 4. Dedicated Dice & Machine Tab */}
+      {subTab === 'dice_machine' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Cog className="w-4 h-4 text-blue-900" />
+              ডাইশ বানানো, রিপেয়ারিং ও মেশিন খরচ
+            </h2>
+            <form
+              onSubmit={(e) =>
+                handleExpenseSubmit(
+                  'ডাইশ ও মেশিন',
+                  dmSubType === '__custom__' ? dmCustomSub.trim() : dmSubType,
+                  e
+                )
+              }
+              className="space-y-2.5 text-xs"
+            >
+              <div>
+                <span className="text-[10px] text-slate-500 block">ডাইশ ও মেশিন খাত</span>
+                <select
+                  value={dmSubType}
+                  onChange={(e) => setDmSubType(e.target.value)}
+                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                >
+                  {DICE_MACHINE_TYPES.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ কাস্টম খাত লিখুন</option>
+                </select>
+                {dmSubType === '__custom__' && (
+                  <input
+                    required
+                    placeholder="খাতের নাম লিখুন"
+                    value={dmCustomSub}
+                    onChange={(e) => setDmCustomSub(e.target.value)}
+                    className="w-full h-9 px-2.5 mt-1.5 border border-slate-300 rounded-lg"
+                  />
+                )}
+              </div>
+
+              <input
+                required
+                placeholder="বিস্তারিত বিবরণ (যেমন: নতুন ৪ ইঞ্চি ট্রে ডাইশ / CNC কাজ)"
+                value={expTitle}
+                onChange={(e) => setExpTitle(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  placeholder="টাকা (৳)"
+                  value={expAmountInput}
+                  onChange={(e) => setExpAmountInput(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="date"
+                  value={expDate}
+                  onChange={(e) => setExpDate(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={expPayMethod}
+                  onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
+                  className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="Bank">Bank</option>
+                </select>
+                <input
+                  placeholder="নোট"
+                  value={expNote}
+                  onChange={(e) => setExpNote(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              {expPayMethod === 'Bank' && (
+                <select
+                  value={expBankName}
+                  onChange={(e) => setExpBankName(e.target.value)}
+                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {BD_BANKS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="submit"
+                className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> ডাইশ ও মেশিন খরচ সেভ করুন
+              </button>
+            </form>
+          </div>
+
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="py-3 px-4">তারিখ ও খাত</th>
+                  <th className="py-3 px-3">বিবরণ</th>
+                  <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenses
+                  .filter((x) => x.category === 'ডাইশ ও মেশিন')
+                  .map((ex) => (
+                    <tr key={ex.id} className="border-b border-slate-100">
+                      <td className="py-3 px-4">
+                        <span className="font-semibold text-blue-950 block">
+                          {ex.subType || ex.category}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {ex.date} · {ex.paymentMethod || 'Cash'}
+                          {ex.bankName ? ` (${ex.bankName})` : ''}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-700">{ex.title}</td>
+                      <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
+                        {formatBDT(ex.amount)}
+                        {renderDeleteButton('expense', ex.id)}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* 5. Van Drivers 3 Drivers Itemized Delivery, Courier & Weekly Clear */}
       {subTab === 'van' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {vanDrivers.map((drv) => {
-              const logs = vanLogs.filter((l) => l.driverId === drv.id);
-              const totalPcs = logs.reduce((s, l) => s + l.piecesDelivered, 0);
-              const totalEarned = logs.reduce((s, l) => s + l.totalWage, 0);
+              const bal = vanDriverBalances.get(drv.id) ?? {
+                pieces: 0,
+                earned: 0,
+                paid: 0,
+                unpaid: 0,
+              };
               return (
                 <div
                   key={drv.id}
                   onClick={() => setSelDriverId(drv.id)}
-                  className={`bg-white border rounded-xl p-4 flex items-center gap-3.5 cursor-pointer transition-colors ${
-                    selectedDriver?.id === drv.id ? 'border-blue-900 bg-blue-50/40' : 'border-slate-200'
+                  className={`bg-white border rounded-xl p-4 cursor-pointer transition-colors space-y-2.5 ${
+                    selectedDriver?.id === drv.id
+                      ? 'border-blue-900 bg-blue-50/40'
+                      : 'border-slate-200'
                   }`}
                 >
-                  <img
-                    src={drv.photoUrl || LOGO_ICON_512}
-                    alt={drv.name}
-                    className="w-12 h-12 rounded-full object-cover border border-slate-200 bg-white shrink-0"
-                  />
-                  <div className="min-w-0 flex-1 text-xs">
-                    <span className="font-bold text-slate-900 block truncate">{drv.name}</span>
-                    <span className="font-mono text-slate-500 block">{drv.phone}</span>
-                    <span className="text-[11px] text-blue-900 font-semibold mt-0.5 block">
-                      রেট: ৳{drv.ratePerPiece}/পিস · মোট {totalPcs} পিস ({formatBDT(totalEarned)})
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={drv.photoUrl || LOGO_ICON_512}
+                      alt={drv.name}
+                      className="w-12 h-12 rounded-full object-cover border border-slate-200 bg-white shrink-0"
+                    />
+                    <div className="min-w-0 flex-1 text-xs">
+                      <span className="font-bold text-slate-900 block truncate">{drv.name}</span>
+                      <span className="font-mono text-slate-500 block">{drv.phone}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingDriver(drv);
+                        setDrvDoubleRate(String(drv.rateDouble ?? drv.ratePerPiece));
+                        setDrvSingleRate(String(drv.rateSingle ?? drv.ratePerPiece));
+                        setDrv7Rate(String(drv.rate7Inch ?? drv.ratePerPiece));
+                        setDrv4Rate(String(drv.rate4Inch ?? drv.ratePerPiece));
+                      }}
+                      title="পিস রেট এডিট"
+                      className="p-1.5 border border-slate-300 rounded-lg hover:bg-white text-slate-700"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="text-[11px] font-mono text-slate-600 grid grid-cols-2 gap-1 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                    <span>ডাবল: ৳{drv.rateDouble ?? drv.ratePerPiece}</span>
+                    <span>সিঙ্গেল: ৳{drv.rateSingle ?? drv.ratePerPiece}</span>
+                    <span>৭": ৳{drv.rate7Inch ?? drv.ratePerPiece}</span>
+                    <span>৪" ট্রে: ৳{drv.rate4Inch ?? drv.ratePerPiece}</span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
+                    <span className="text-slate-600">
+                      মোট {bal.pieces} পিস · প্রাপ্য {formatBDT(bal.earned)}
+                    </span>
+                    <span
+                      className={`font-mono font-bold ${
+                        bal.unpaid > 0 ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {bal.unpaid > 0
+                        ? `বকেয়া: ${formatBDT(bal.unpaid)}`
+                        : bal.unpaid < 0
+                          ? `অগ্রিম: ${formatBDT(Math.abs(bal.unpaid))}`
+                          : 'ক্লিয়ার'}
                     </span>
                   </div>
+
+                  {bal.unpaid > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleWeeklyClear(drv, bal.unpaid);
+                      }}
+                      className="w-full h-8 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold rounded-lg"
+                    >
+                      সাপ্তাহিক বিল ক্লিয়ার ({formatBDT(bal.unpaid)})
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
 
+          {editingDriver && (
+            <form
+              onSubmit={handleSaveDriverRates}
+              className="bg-white border border-blue-900 rounded-xl p-4 flex flex-wrap items-end gap-3 text-xs"
+            >
+              <div className="font-bold text-slate-900 w-full">
+                {editingDriver.name} — প্রোডাক্ট অনুযায়ী পিস রেট সেট করুন (৳)
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">ডাবল ক্যাসিং (৳)</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={drvDoubleRate}
+                  onChange={(e) => setDrvDoubleRate(e.target.value)}
+                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">সিঙ্গেল ক্যাসিং (৳)</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={drvSingleRate}
+                  onChange={(e) => setDrvSingleRate(e.target.value)}
+                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">৭" ৩ কোয়ার্টার (৳)</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={drv7Rate}
+                  onChange={(e) => setDrv7Rate(e.target.value)}
+                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 block">৪" ট্রে (৳)</span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={drv4Rate}
+                  onChange={(e) => setDrv4Rate(e.target.value)}
+                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                className="h-9 px-4 bg-blue-900 text-white font-semibold rounded-lg"
+              >
+                রেট সেভ
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingDriver(null)}
+                className="h-9 px-3 border border-slate-300 rounded-lg"
+              >
+                বাতিল
+              </button>
+            </form>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-5">
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
                 <h2 className="text-sm font-bold text-slate-900">
-                  দৈনিক ডেলিভারি ও রাতের বেতন এন্ট্রি
+                  দৈনিক ডেলিভারি / অগ্রিম ও কুরিয়ার হিসাব
                 </h2>
                 <form onSubmit={handleVanSubmit} className="space-y-2.5 text-xs">
-                  <select
-                    value={selDriverId}
-                    onChange={(e) => setSelDriverId(e.target.value)}
-                    className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white font-semibold"
-                  >
-                    {vanDrivers.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} (৳{d.ratePerPiece}/পিস)
-                      </option>
-                    ))}
-                  </select>
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setVanEntryType('delivery')}
+                      className={`h-8 rounded-md font-semibold ${
+                        vanEntryType === 'delivery' ? 'bg-blue-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      ডেলিভারি হিসাব
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVanEntryType('advance')}
+                      className={`h-8 rounded-md font-semibold ${
+                        vanEntryType === 'advance' ? 'bg-blue-900 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      অগ্রিম টাকা (Advance)
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">আজ ডেলিভারি (পিস)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        required
-                        value={vanPieces}
-                        onChange={(e) => setVanPieces(Number(e.target.value))}
-                        className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block">তারিখ</span>
-                      <input
-                        type="date"
-                        value={vanDate}
-                        onChange={(e) => setVanDate(e.target.value)}
-                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                      />
-                    </div>
+                    <select
+                      value={selDriverId}
+                      onChange={(e) => setSelDriverId(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+                    >
+                      {vanDrivers.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={vanDate}
+                      onChange={(e) => setVanDate(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                    />
                   </div>
-                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex justify-between font-mono font-bold">
-                    <span>রাতের মোট বেতন:</span>
-                    <span className="text-blue-900">{formatBDT(calcVanWage)}</span>
-                  </div>
+
+                  {vanEntryType === 'delivery' && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">
+                            ডাবল ক্যাসিং (৳{rDouble})
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="পিস"
+                            value={vanDoubleInput}
+                            onChange={(e) => setVanDoubleInput(e.target.value)}
+                            className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">
+                            সিঙ্গেল ক্যাসিং (৳{rSingle})
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="পিস"
+                            value={vanSingleInput}
+                            onChange={(e) => setVanSingleInput(e.target.value)}
+                            className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">
+                            ৭ ইঞ্চি ৩ কোয়ার্টার (৳{r7})
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="পিস"
+                            value={van7InchInput}
+                            onChange={(e) => setVan7InchInput(e.target.value)}
+                            className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-slate-500 block">
+                            ৪ ইঞ্চি ট্রে (৳{r4})
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="পিস"
+                            value={van4InchInput}
+                            onChange={(e) => setVan4InchInput(e.target.value)}
+                            className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                        <input
+                          placeholder="আদার্স পণ্যের নাম"
+                          value={vanOtherName}
+                          onChange={(e) => setVanOtherName(e.target.value)}
+                          className="h-8 px-2 border border-slate-300 rounded bg-white"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="পিস"
+                          value={vanOtherQtyInput}
+                          onChange={(e) => setVanOtherQtyInput(e.target.value)}
+                          className="h-8 px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.25"
+                          placeholder="রেট (৳)"
+                          value={vanOtherRateInput}
+                          onChange={(e) => setVanOtherRateInput(e.target.value)}
+                          className="h-8 px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      </div>
+
+                      <input
+                        placeholder="কোন কুরিয়ারে / কোথায় ডেলিভারি (যেমন: বাবুবাজার সুন্দরবন)"
+                        value={vanCourierLoc}
+                        onChange={(e) => setVanCourierLoc(e.target.value)}
+                        className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                      />
+
+                      <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg flex justify-between font-mono font-bold">
+                        <span>মোট ({totalVanPieces} পিস) বিল:</span>
+                        <span className="text-blue-950">{formatBDT(calcVanWage)}</span>
+                      </div>
+                    </>
+                  )}
+
                   <input
                     type="number"
-                    placeholder={`পরিশোধ (খালি রাখলে ৳${calcVanWage})`}
-                    value={vanPaid}
-                    onChange={(e) => setVanPaid(e.target.value)}
+                    min={0}
+                    required={vanEntryType === 'advance'}
+                    placeholder={
+                      vanEntryType === 'advance'
+                        ? 'অগ্রিম টাকার পরিমাণ (৳)'
+                        : `পরিশোধ (খালি রাখলে ৳${calcVanWage}, বাকি রাখলে কম লিখুন বা 0)`
+                    }
+                    value={vanPaidInput}
+                    onChange={(e) => setVanPaidInput(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
                   />
                   <input
-                    placeholder="রুট / নোট (যেমন: ধোলাইখাল ডেলিভারি)"
+                    placeholder="নোট"
                     value={vanNote}
                     onChange={(e) => setVanNote(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg"
@@ -409,7 +1550,7 @@ export const FactoryExpensesTab: React.FC = () => {
                     type="submit"
                     className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
                   >
-                    ডেলিভারি বেতন এন্ট্রি করুন
+                    {vanEntryType === 'advance' ? 'অগ্রিম এন্ট্রি করুন' : 'ডেলিভারি হিসাব সেভ করুন'}
                   </button>
                 </form>
               </div>
@@ -438,9 +1579,9 @@ export const FactoryExpensesTab: React.FC = () => {
                     <input
                       type="number"
                       step="0.5"
-                      placeholder="রেট/পিস (৳)"
-                      value={newDriverRate}
-                      onChange={(e) => setNewDriverRate(Number(e.target.value))}
+                      placeholder="গড় রেট/পিস (৳)"
+                      value={newDriverRateInput}
+                      onChange={(e) => setNewDriverRateInput(e.target.value)}
                       className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                     />
                     <label className="h-9 px-2.5 border border-slate-300 rounded-lg flex items-center gap-1.5 cursor-pointer text-slate-600">
@@ -471,122 +1612,63 @@ export const FactoryExpensesTab: React.FC = () => {
 
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 font-bold text-xs text-slate-800">
-                ভ্যানগাড়ি ডেলিভারি ও দৈনিক মজুরি তালিকা
+                ভ্যানগাড়ি ডেলিভারি, কুরিয়ার ও সাপ্তাহিক মজুরি তালিকা
               </div>
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-2.5 px-4">তারিখ ও চালক</th>
-                    <th className="py-2.5 px-3 text-right">পিস</th>
-                    <th className="py-2.5 px-3 text-right">মজুরি</th>
-                    <th className="py-2.5 px-4 text-right">পরিশোধ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vanLogs.map((l) => (
-                    <tr key={l.id} className="border-b border-slate-100">
-                      <td className="py-2.5 px-4">
-                        <span className="font-semibold text-slate-900 block">{l.driverName}</span>
-                        <span className="text-[11px] text-slate-500">
-                          {l.date} · {l.note}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono">{l.piecesDelivered} পিস</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold">
-                        {formatBDT(l.totalWage)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-semibold">
-                        {formatBDT(l.paidAmount)}
-                      </td>
+              <div className="overflow-x-auto max-h-[640px] overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-4">তারিখ ও চালক</th>
+                      <th className="py-2.5 px-3">আইটেম ও কুরিয়ার</th>
+                      <th className="py-2.5 px-3 text-right">মজুরি</th>
+                      <th className="py-2.5 px-4 text-right">পরিশোধ</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {vanLogs.map((l) => (
+                      <tr key={l.id} className="border-b border-slate-100">
+                        <td className="py-2.5 px-4">
+                          <span className="font-semibold text-slate-900 block">{l.driverName}</span>
+                          <span className="text-[11px] font-mono text-slate-500">{l.date}</span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {l.entryType === 'advance' ? (
+                            <span className="text-amber-700 font-semibold">অগ্রিম টাকা</span>
+                          ) : l.entryType === 'weekly_clear' ? (
+                            <span className="text-emerald-700 font-semibold">সাপ্তাহিক বিল ক্লিয়ার</span>
+                          ) : (
+                            <span className="block text-slate-800">
+                              {l.piecesDelivered} পিস{' '}
+                              {l.doubleQty ? `(ডাবল ${l.doubleQty}) ` : ''}
+                              {l.singleQty ? `(সিঙ্গেল ${l.singleQty}) ` : ''}
+                              {l.sevenInchQty ? `(৭" ${l.sevenInchQty}) ` : ''}
+                              {l.fourInchQty ? `(৪" ${l.fourInchQty}) ` : ''}
+                              {l.otherQty ? `(${l.otherItemName || 'আদার্স'} ${l.otherQty})` : ''}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-slate-500">
+                            {l.courierLocation ? `${l.courierLocation} · ` : ''}
+                            {l.note}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold">
+                          {formatBDT(l.totalWage)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap">
+                          {formatBDT(l.paidAmount)}
+                          {renderDeleteButton('van_log', l.id)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 3. Workshop & Daily Tea/Hospitality */}
-      {subTab === 'workshop' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Coffee className="w-4 h-4 text-amber-600" />
-              ওয়ার্কশপ, গোডাউন ও চা-নাস্তা খরচ এন্ট্রি
-            </h2>
-            <form onSubmit={(e) => handleExpenseAdd(expCat, e)} className="space-y-3 text-xs">
-              <select
-                value={expCat}
-                onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}
-                className="w-full h-10 px-3 border border-slate-300 rounded-lg bg-white font-semibold"
-              >
-                <option value="ওয়ার্কশপ ও গোডাউন">ওয়ার্কশপ ও গোডাউন মেরামত/তৈরি</option>
-                <option value="চা-নাস্তা আপ্যায়ন">দৈনিক চা-নাস্তা ও আপ্যায়ন খরচ</option>
-              </select>
-              <input
-                required
-                placeholder="বিবরণ (যেমন: ডাই মেরামত বা সকাল-বিকালের চা-নাস্তা)"
-                value={expTitle}
-                onChange={(e) => setExpTitle(e.target.value)}
-                className="w-full h-10 px-3 border border-slate-300 rounded-lg"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  placeholder="টাকা (৳)"
-                  value={expAmount}
-                  onChange={(e) => setExpAmount(e.target.value)}
-                  className="h-10 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-                <input
-                  type="date"
-                  value={expDate}
-                  onChange={(e) => setExpDate(e.target.value)}
-                  className="h-10 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full h-10 bg-slate-900 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-4 h-4" /> খরচ সেভ করুন
-              </button>
-            </form>
-          </div>
-
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="py-3 px-4">তারিখ</th>
-                  <th className="py-3 px-3">খাত</th>
-                  <th className="py-3 px-3">বিবরণ</th>
-                  <th className="py-3 px-4 text-right">টাকা</th>
-                </tr>
-              </thead>
-              <tbody>
-                {expenses
-                  .filter((x) => x.category === 'ওয়ার্কশপ ও গোডাউন' || x.category === 'চা-নাস্তা আপ্যায়ন')
-                  .map((ex) => (
-                    <tr key={ex.id} className="border-b border-slate-100">
-                      <td className="py-3 px-4 font-mono text-slate-500">{ex.date}</td>
-                      <td className="py-3 px-3 font-medium text-slate-800">{ex.category}</td>
-                      <td className="py-3 px-3">{ex.title}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold">
-                        {formatBDT(ex.amount)}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Monthly Fixed Bills & Bank Loan */}
+      {/* 6. Monthly Fixed Bills, Tea & Bank Loan */}
       {subTab === 'monthly' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -594,9 +1676,15 @@ export const FactoryExpensesTab: React.FC = () => {
             <div className="lg:col-span-7 space-y-4">
               {bankLoans.map((loan) => {
                 const remaining = Math.max(0, loan.totalLoanAmount - loan.totalPaid);
-                const pct = Math.min(100, Math.round((loan.totalPaid / Math.max(1, loan.totalLoanAmount)) * 100));
+                const pct = Math.min(
+                  100,
+                  Math.round((loan.totalPaid / Math.max(1, loan.totalLoanAmount)) * 100)
+                );
                 return (
-                  <div key={loan.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                  <div
+                    key={loan.id}
+                    className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -645,6 +1733,7 @@ export const FactoryExpensesTab: React.FC = () => {
                           recordLoanPayment(loan.id, amt, expDate, loanPayNote);
                           setLoanPayAmount('');
                           setLoanPayNote('');
+                          showToast(`${loan.bankName}-এ ${formatBDT(amt)} কিস্তি জমা হয়েছে।`);
                         }}
                         className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
                       >
@@ -696,10 +1785,15 @@ export const FactoryExpensesTab: React.FC = () => {
               </div>
             </div>
 
-            {/* Electricity & Rent Expense Form */}
+            {/* Electricity, Rent & Tea Expense Form */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <h2 className="text-sm font-bold text-slate-900">বিদ্যুৎ বিল ও ঘর ভাড়া এন্ট্রি</h2>
-              <form onSubmit={(e) => handleExpenseAdd(expCat, e)} className="space-y-2.5 text-xs">
+              <h2 className="text-sm font-bold text-slate-900">
+                বিদ্যুৎ বিল, ঘর ভাড়া ও চা-নাস্তা এন্ট্রি
+              </h2>
+              <form
+                onSubmit={(e) => handleExpenseSubmit(expCat, undefined, e)}
+                className="space-y-2.5 text-xs"
+              >
                 <select
                   value={expCat}
                   onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}
@@ -707,6 +1801,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 >
                   <option value="বিদ্যুৎ বিল">বিদ্যুৎ বিল (Electricity)</option>
                   <option value="ঘর ভাড়া">ঘর / কারখানা ভাড়া (Rent)</option>
+                  <option value="চা-নাস্তা আপ্যায়ন">দৈনিক চা-নাস্তা ও আপ্যায়ন</option>
                   <option value="পরিবহন ও লেবার">পরিবহন ও লেবার</option>
                 </select>
                 <input
@@ -722,8 +1817,8 @@ export const FactoryExpensesTab: React.FC = () => {
                     required
                     min={1}
                     placeholder="টাকা (৳)"
-                    value={expAmount}
-                    onChange={(e) => setExpAmount(e.target.value)}
+                    value={expAmountInput}
+                    onChange={(e) => setExpAmountInput(e.target.value)}
                     className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
                   />
                   <input
@@ -733,26 +1828,60 @@ export const FactoryExpensesTab: React.FC = () => {
                     className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
+                <select
+                  value={expPayMethod}
+                  onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
+                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Cash">Cash (নগদ)</option>
+                  <option value="Bank">Bank (ব্যাংক)</option>
+                </select>
+                {expPayMethod === 'Bank' && (
+                  <select
+                    value={expBankName}
+                    onChange={(e) => setExpBankName(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {BD_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="submit"
                   className="w-full h-9 bg-slate-900 text-white font-semibold rounded-lg"
                 >
-                  মাসিক বিল সেভ করুন
+                  বিল / খরচ সেভ করুন
                 </button>
               </form>
 
               <div className="pt-3 border-t border-slate-200 space-y-2 max-h-56 overflow-y-auto">
                 {expenses
-                  .filter((x) => x.category === 'বিদ্যুৎ বিল' || x.category === 'ঘর ভাড়া' || x.category === 'ব্যাংক লোন কিস্তি')
+                  .filter(
+                    (x) =>
+                      x.category === 'বিদ্যুৎ বিল' ||
+                      x.category === 'ঘর ভাড়া' ||
+                      x.category === 'চা-নাস্তা আপ্যায়ন' ||
+                      x.category === 'পরিবহন ও লেবার' ||
+                      x.category === 'ব্যাংক লোন কিস্তি'
+                  )
                   .map((ex) => (
-                    <div key={ex.id} className="flex justify-between text-xs border-b border-slate-100 pb-1.5">
+                    <div
+                      key={ex.id}
+                      className="flex justify-between items-center text-xs border-b border-slate-100 pb-1.5"
+                    >
                       <div>
                         <span className="font-semibold block">{ex.title}</span>
                         <span className="text-[11px] text-slate-500">
-                          {ex.date} · {ex.category}
+                          {ex.date} · {ex.category} · {ex.paymentMethod || 'Cash'}
                         </span>
                       </div>
-                      <span className="font-mono font-bold">{formatBDT(ex.amount)}</span>
+                      <span className="font-mono font-bold whitespace-nowrap">
+                        {formatBDT(ex.amount)}
+                        {renderDeleteButton('expense', ex.id)}
+                      </span>
                     </div>
                   ))}
               </div>
@@ -761,12 +1890,15 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 5. Boss Daily / Monthly Expense */}
+      {/* 7. Boss Daily / Monthly Expense */}
       {subTab === 'boss' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900">বসের দৈনিক ও মাসিক খরচ</h2>
-            <form onSubmit={(e) => handleExpenseAdd('বসের খরচ', e)} className="space-y-3 text-xs">
+            <form
+              onSubmit={(e) => handleExpenseSubmit('বসের খরচ', undefined, e)}
+              className="space-y-3 text-xs"
+            >
               <input
                 required
                 placeholder="খরচের বিবরণ (যেমন: বসের হাত খরচ / যাতায়াত)"
@@ -780,8 +1912,8 @@ export const FactoryExpensesTab: React.FC = () => {
                   required
                   min={1}
                   placeholder="টাকা (৳)"
-                  value={expAmount}
-                  onChange={(e) => setExpAmount(e.target.value)}
+                  value={expAmountInput}
+                  onChange={(e) => setExpAmountInput(e.target.value)}
                   className="h-10 px-3 border border-slate-300 rounded-lg font-mono"
                 />
                 <input
@@ -791,6 +1923,27 @@ export const FactoryExpensesTab: React.FC = () => {
                   className="h-10 px-3 border border-slate-300 rounded-lg font-mono"
                 />
               </div>
+              <select
+                value={expPayMethod}
+                onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
+                className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="Cash">Cash (নগদ)</option>
+                <option value="Bank">Bank (ব্যাংক)</option>
+              </select>
+              {expPayMethod === 'Bank' && (
+                <select
+                  value={expBankName}
+                  onChange={(e) => setExpBankName(e.target.value)}
+                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  {BD_BANKS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 type="submit"
                 className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
@@ -806,7 +1959,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 <tr>
                   <th className="py-3 px-4">তারিখ</th>
                   <th className="py-3 px-3">বিবরণ</th>
-                  <th className="py-3 px-4 text-right">টাকা</th>
+                  <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
                 </tr>
               </thead>
               <tbody>
@@ -814,10 +1967,13 @@ export const FactoryExpensesTab: React.FC = () => {
                   .filter((x) => x.category === 'বসের খরচ')
                   .map((ex) => (
                     <tr key={ex.id} className="border-b border-slate-100">
-                      <td className="py-3 px-4 font-mono text-slate-500">{ex.date}</td>
+                      <td className="py-3 px-4 font-mono text-slate-500">
+                        {ex.date} · {ex.paymentMethod || 'Cash'}
+                      </td>
                       <td className="py-3 px-3 font-medium text-slate-900">{ex.title}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold">
+                      <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
                         {formatBDT(ex.amount)}
+                        {renderDeleteButton('expense', ex.id)}
                       </td>
                     </tr>
                   ))}

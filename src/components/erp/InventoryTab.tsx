@@ -50,6 +50,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
     movements,
     orders,
     authToken,
+    authUser,
     addProduct,
     updateProduct,
     deleteProduct,
@@ -57,7 +58,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
   } = useStore();
 
   const canViewCost = role === 'super_admin' || role === 'manager';
-  const canDelete = role === 'super_admin';
+  const canDelete = role === 'super_admin' || Boolean(authUser?.permissions?.canDelete);
 
   const [subTab, setSubTab] = useState<'catalog' | 'stock_in' | 'wastage' | 'restock'>('catalog');
   const [search, setSearch] = useState('');

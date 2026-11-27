@@ -4,10 +4,13 @@ import {
   Banknote,
   Boxes,
   Clock,
+  Cog,
   Landmark,
+  Sliders,
   TrendingUp,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import type { OrderPlatform, ProductCategory, UserRole } from '../../types';
@@ -22,6 +25,16 @@ type RangePreset = 'today' | '7d' | '30d' | 'custom';
 
 const DONUT_COLORS = ['#1e3a8a', '#ea580c', '#0f766e', '#6366f1', '#0284c7', '#64748b'];
 
+function isBankChannel(method?: string): boolean {
+  return (
+    method === 'Bank' ||
+    method === 'Cheque' ||
+    method === 'bKash' ||
+    method === 'Nagad' ||
+    method === 'Rocket'
+  );
+}
+
 export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigateTab }) => {
   const {
     orders,
@@ -32,8 +45,14 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     staffMembers,
     staffLedger,
     vanLogs,
+    loadUnloadLogs,
+    productionLogs,
+    makingOrders,
     bankLoans,
     customers,
+    settings,
+    authUser,
+    updateSettings,
   } = useStore();
 
   const [range, setRange] = useState<RangePreset>('7d');
@@ -44,7 +63,90 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
   const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
 
-  const canViewFinancials = role === 'super_admin' || role === 'manager';
+  // Quick Opening Balance Modal (Super Admin)
+  const [openingModalOpen, setOpeningModalOpen] = useState(false);
+  const [opCash, setOpCash] = useState(String(settings.openingCashBalance || 0));
+  const [opBank, setOpBank] = useState(String(settings.openingBankBalance || 0));
+  const [opBaki, setOpBaki] = useState(String(settings.openingPreviousBaki || 0));
+  const [opSupDue, setOpSupDue] = useState(String(settings.openingPreviousSupplierDue || 0));
+
+  const canViewFinancials =
+    role === 'super_admin' ||
+    role === 'manager' ||
+    Boolean(authUser?.permissions?.canViewReports);
+  const isSuperAdmin = role === 'super_admin';
+
+  // Live Company Cash & Bank Balance Calculation
+  const companyBalances = useMemo(() => {
+    let cashIn = 0;
+    let bankIn = 0;
+
+    orders
+      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Returned')
+      .forEach((o) => {
+        if (isBankChannel(o.paymentMethod)) bankIn += o.paidAmount;
+        else cashIn += o.paidAmount;
+      });
+
+    bakiTransactions
+      .filter((b) => b.type === 'payment_received')
+      .forEach((b) => {
+        if (isBankChannel(b.paymentMethod)) bankIn += b.paidAmount;
+        else cashIn += b.paidAmount;
+      });
+
+    makingOrders.forEach((m) => {
+      m.payments.forEach((p) => {
+        if (isBankChannel(p.paymentMethod)) bankIn += p.amount;
+        else cashIn += p.amount;
+      });
+    });
+
+    let cashOut = 0;
+    let bankOut = 0;
+
+    rawMaterials.forEach((r) => {
+      if (isBankChannel(r.paymentMethod)) bankOut += r.paidAmount;
+      else cashOut += r.paidAmount;
+    });
+
+    expenses.forEach((e) => {
+      if (isBankChannel(e.paymentMethod)) bankOut += e.amount;
+      else cashOut += e.amount;
+    });
+
+    loadUnloadLogs.forEach((l) => {
+      if (isBankChannel(l.paymentMethod)) bankOut += l.totalWage;
+      else cashOut += l.totalWage;
+    });
+
+    vanLogs.forEach((v) => {
+      cashOut += v.paidAmount;
+    });
+
+    staffLedger
+      .filter((e) => e.type !== 'load_unload')
+      .forEach((e) => {
+        cashOut += e.amount;
+      });
+
+    const cashBalance = (settings.openingCashBalance || 0) + cashIn - cashOut;
+    const bankBalance = (settings.openingBankBalance || 0) + bankIn - bankOut;
+    const totalCompanyBalance = cashBalance + bankBalance;
+
+    return { cashBalance, bankBalance, totalCompanyBalance, cashIn, bankIn, cashOut, bankOut };
+  }, [
+    bakiTransactions,
+    expenses,
+    loadUnloadLogs,
+    makingOrders,
+    orders,
+    rawMaterials,
+    settings.openingBankBalance,
+    settings.openingCashBalance,
+    staffLedger,
+    vanLogs,
+  ]);
 
   // Helper to compute Income & Expense for any date window [startMs, endMs]
   const computeWindowFinancials = useMemo(() => {
@@ -61,7 +163,16 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
           return b.type === 'payment_received' && t >= startMs && t <= endMs;
         })
         .reduce((s, b) => s + b.paidAmount, 0);
-      const totalIncome = salesRevenue + bakiCollected;
+
+      const makingCollected = makingOrders
+        .flatMap((m) => m.payments)
+        .filter((p) => {
+          const t = new Date(`${p.date}T12:00:00`).getTime();
+          return t >= startMs && t <= endMs;
+        })
+        .reduce((s, p) => s + p.amount, 0);
+
+      const totalIncome = salesRevenue + bakiCollected + makingCollected;
 
       const rawMaterialPaid = rawMaterials
         .filter((r) => {
@@ -72,6 +183,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
 
       const staffOutflow = staffLedger
         .filter((e) => {
+          if (e.type === 'load_unload') return false;
           const t = new Date(`${e.date}T12:00:00`).getTime();
           return t >= startMs && t <= endMs;
         })
@@ -84,6 +196,13 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         })
         .reduce((s, v) => s + v.paidAmount, 0);
 
+      const loadUnloadPaid = loadUnloadLogs
+        .filter((l) => {
+          const t = new Date(`${l.date}T12:00:00`).getTime();
+          return t >= startMs && t <= endMs;
+        })
+        .reduce((s, l) => s + l.totalWage, 0);
+
       const generalExp = expenses
         .filter((e) => {
           const t = new Date(`${e.date}T12:00:00`).getTime();
@@ -91,17 +210,18 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         })
         .reduce((s, e) => s + e.amount, 0);
 
-      const totalExpense = rawMaterialPaid + staffOutflow + vanWages + generalExp;
+      const totalExpense = rawMaterialPaid + staffOutflow + vanWages + loadUnloadPaid + generalExp;
       return {
         salesRevenue,
         bakiCollected,
+        makingCollected,
         totalIncome,
         totalExpense,
         netBalance: totalIncome - totalExpense,
         orderCount: validOrders.length,
       };
     };
-  }, [bakiTransactions, expenses, orders, rawMaterials, staffLedger, vanLogs]);
+  }, [bakiTransactions, expenses, loadUnloadLogs, makingOrders, orders, rawMaterials, staffLedger, vanLogs]);
 
   // Explicit Daily / Weekly / Monthly summaries
   const periodicSummaries = useMemo(() => {
@@ -124,6 +244,19 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       monthly: computeWindowFinancials(monthStart.getTime(), endMs),
     };
   }, [computeWindowFinancials]);
+
+  // Today's Production vs Today's Sales
+  const todayProdStats = useMemo(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayLogs = productionLogs.filter((p) => p.date === todayStr);
+    const good = todayLogs.reduce((s, p) => s + p.goodQty, 0);
+    const bad = todayLogs.reduce((s, p) => s + p.badQty, 0);
+    const net = todayLogs.reduce((s, p) => s + p.netGoodQty, 0);
+    const todaySoldQty = orders
+      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Returned' && o.createdAt.startsWith(todayStr))
+      .reduce((s, o) => s + o.items.reduce((acc, it) => acc + it.qty, 0), 0);
+    return { good, bad, net, todaySoldQty };
+  }, [orders, productionLogs]);
 
   const { startDate, endDate } = useMemo(() => {
     const end = new Date();
@@ -163,7 +296,8 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     [filteredOrders]
   );
 
-  const totalBakiDue = customers.reduce((s, c) => s + c.bakiBalance, 0);
+  const totalBakiDue =
+    customers.reduce((s, c) => s + c.bakiBalance, 0) + (settings.openingPreviousBaki || 0);
   const totalLoanDue = bankLoans.reduce(
     (s, l) => s + Math.max(0, l.totalLoanAmount - l.totalPaid),
     0
@@ -315,6 +449,17 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     );
   };
 
+  const handleSaveOpening = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateSettings({
+      openingCashBalance: Number(opCash) || 0,
+      openingBankBalance: Number(opBank) || 0,
+      openingPreviousBaki: Number(opBaki) || 0,
+      openingPreviousSupplierDue: Number(opSupDue) || 0,
+    });
+    setOpeningModalOpen(false);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header + Date Filter */}
@@ -324,11 +469,27 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
             মেগাল এক্সেসরিজ — লাইভ ড্যাশবোর্ড
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            বিক্রয়, বাকি খাতা, স্টাফ বেতন, কারখানা ব্যয় ও স্টকের রিয়েল-টাইম সমন্বিত হিসাব
+            কোম্পানির মোট ক্যাশ ও ব্যাংক ব্যালেন্স, প্রোডাকশন, বাকি খাতা ও কারখানা ব্যয়ের সমন্বিত হিসাব
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpCash(String(settings.openingCashBalance || 0));
+                setOpBank(String(settings.openingBankBalance || 0));
+                setOpBaki(String(settings.openingPreviousBaki || 0));
+                setOpSupDue(String(settings.openingPreviousSupplierDue || 0));
+                setOpeningModalOpen(true);
+              }}
+              className="h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+            >
+              <Sliders className="w-3.5 h-3.5 text-blue-900" />
+              পূর্বের হিসাব সেট/আপডেট
+            </button>
+          )}
           <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg">
             {(
               [
@@ -373,6 +534,53 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         </div>
       </div>
 
+      {/* Company Total Live Cash + Bank Balance Banner (Owner & Manager) */}
+      {canViewFinancials && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-blue-950 text-white rounded-xl p-5 space-y-1.5">
+            <span className="text-xs text-blue-200 block">
+              কোম্পানির মোট ব্যালেন্স (নগদ ক্যাশ + ব্যাংক/MFS)
+            </span>
+            <p className="text-2xl font-bold font-mono tabular-nums">
+              {formatBDT(companyBalances.totalCompanyBalance)}
+            </p>
+            <span className="text-[11px] text-blue-200 block">
+              ওপেনিং ব্যালেন্স + সব জমা - সব নগদ/ব্যাংক ব্যয়
+            </span>
+          </div>
+          <div className="bg-white border border-emerald-200 rounded-xl p-5 space-y-1.5">
+            <span className="text-xs font-medium text-emerald-800 block">
+              হাতে নগদ ক্যাশ ব্যালেন্স (Cash in Hand)
+            </span>
+            <p
+              className={`text-2xl font-bold font-mono tabular-nums ${
+                companyBalances.cashBalance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              {formatBDT(companyBalances.cashBalance)}
+            </p>
+            <span className="text-[11px] text-slate-500 block font-mono">
+              ওপেনিং: {formatBDT(settings.openingCashBalance || 0)}
+            </span>
+          </div>
+          <div className="bg-white border border-blue-200 rounded-xl p-5 space-y-1.5">
+            <span className="text-xs font-medium text-blue-900 block">
+              ব্যাংক ও MFS ব্যালেন্স (Bank / bKash / Nagad / Rocket)
+            </span>
+            <p
+              className={`text-2xl font-bold font-mono tabular-nums ${
+                companyBalances.bankBalance >= 0 ? 'text-blue-900' : 'text-rose-700'
+              }`}
+            >
+              {formatBDT(companyBalances.bankBalance)}
+            </p>
+            <span className="text-[11px] text-slate-500 block font-mono">
+              ওপেনিং: {formatBDT(settings.openingBankBalance || 0)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Explicit Daily, Weekly, Monthly Income vs Expense Cards (Owner & Manager) */}
       {canViewFinancials && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -393,7 +601,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <span className="text-slate-500 block">মোট আয় (বিক্রয়+আদায়)</span>
+                  <span className="text-slate-500 block">মোট আয় (বিক্রয়+আদায়+মেকিং)</span>
                   <span className="text-base font-bold font-mono tabular-nums text-emerald-700">
                     +{formatBDT(card.data.totalIncome)}
                   </span>
@@ -422,6 +630,25 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
 
       {/* Operational & Balance KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigateTab('production')}
+          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-5 flex items-start justify-between transition-colors"
+        >
+          <div>
+            <span className="text-xs font-medium text-slate-500">
+              আজকের প্রোডাকশন বনাম বিক্রি
+            </span>
+            <p className="text-xl font-bold font-mono tabular-nums text-blue-950 mt-1">
+              উৎপাদন: {todayProdStats.net} পিস · বিক্রি: {todayProdStats.todaySoldQty} পিস
+            </p>
+            <span className="text-xs text-slate-500 mt-1 block font-mono">
+              ভালো: {todayProdStats.good} · কাটা/খারাপ: {todayProdStats.bad}
+            </span>
+          </div>
+          <Cog className="w-5 h-5 text-blue-900" />
+        </button>
+
         <button
           type="button"
           onClick={() => onNavigateTab('baki')}
@@ -469,7 +696,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
               {staffMembers.filter((s) => s.active).length} জন
             </p>
             <span className="text-xs text-slate-500 mt-1 block">
-              নাস্তা, ওভারটাইম ও অগ্রিম ম্যানেজমেন্ট
+              নাস্তা, ওভারটাইম, লোড-আনলোড ও অগ্রিম
             </span>
           </div>
           <Users className="w-5 h-5 text-teal-700" />
@@ -503,8 +730,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
               {lowStockCount} টি পণ্য
             </p>
             <span className="text-xs text-slate-500 mt-1 block">
-              মোট মজুদ:{' '}
-              {products.reduce((s, p) => s + p.stockQty, 0)} পিস
+              মোট মজুদ: {products.reduce((s, p) => s + p.stockQty, 0)} পিস
             </span>
           </div>
           <AlertTriangle className="w-5 h-5 text-rose-600" />
@@ -678,6 +904,76 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
           {renderDonut(platformBreakdown, false)}
         </div>
       </div>
+
+      {/* Quick Opening Balances Modal */}
+      {openingModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onClick={() => setOpeningModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-sm font-bold text-slate-900">
+                সফটওয়্যার শুরুর পূর্বের হিসাব (Opening Balances)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setOpeningModalOpen(false)}
+                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveOpening} className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-600 block mb-1">পূর্বের হাতে নগদ ক্যাশ (৳)</label>
+                <input
+                  type="number"
+                  value={opCash}
+                  onChange={(e) => setOpCash(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-slate-600 block mb-1">পূর্বের ব্যাংক/MFS ব্যালেন্স (৳)</label>
+                <input
+                  type="number"
+                  value={opBank}
+                  onChange={(e) => setOpBank(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-slate-600 block mb-1">পূর্বের মার্কেট বাকি পাওনা (৳)</label>
+                <input
+                  type="number"
+                  value={opBaki}
+                  onChange={(e) => setOpBaki(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-slate-600 block mb-1">পূর্বের সাপ্লায়ার দেনা (৳)</label>
+                <input
+                  type="number"
+                  value={opSupDue}
+                  onChange={(e) => setOpSupDue(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+              >
+                হিসাব আপডেট করুন
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

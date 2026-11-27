@@ -1,9 +1,11 @@
 export const SUPABASE_COMPLETE_SQL = `-- ============================================================================
 -- Megal Accessories — Auto Battery Casings & Industrial Plastics ERP (Supabase)
--- Includes: Products, Orders, Staff & Payroll, Baki Khata, Raw Materials, Van Drivers, Loans & RLS
+-- Idempotent & Safe to Re-run (Fixes 42710 Duplicate Policy + Permission Denied)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
 
 -- 1. Products Catalog
 CREATE TABLE IF NOT EXISTS public.products (
@@ -68,6 +70,9 @@ CREATE TABLE IF NOT EXISTS public.baki_transactions (
   total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
   paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
   payment_method TEXT NOT NULL DEFAULT 'Cash',
+  bank_name TEXT DEFAULT '',
+  sender_number TEXT DEFAULT '',
+  trx_id TEXT DEFAULT '',
   note TEXT DEFAULT '',
   txn_date DATE NOT NULL DEFAULT CURRENT_DATE,
   recorded_by TEXT NOT NULL,
@@ -90,6 +95,8 @@ CREATE TABLE IF NOT EXISTS public.orders (
   payment_method TEXT NOT NULL DEFAULT 'Cash',
   payment_status TEXT NOT NULL DEFAULT 'Due',
   paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  bank_name TEXT DEFAULT '',
+  sender_number TEXT DEFAULT '',
   trx_id TEXT DEFAULT '',
   coupon_code TEXT DEFAULT '',
   subtotal NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -118,7 +125,7 @@ CREATE TABLE IF NOT EXISTS public.order_items (
   unit_cost NUMERIC(12,2) NOT NULL DEFAULT 0
 );
 
--- 4. Staff & Payroll (15+ Staff, Daily Tiffin, 2x Overtime, Advances)
+-- 4. Staff & Payroll
 CREATE TABLE IF NOT EXISTS public.staff_members (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
@@ -136,7 +143,7 @@ CREATE TABLE IF NOT EXISTS public.staff_ledger (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   staff_id UUID NOT NULL REFERENCES public.staff_members(id) ON DELETE CASCADE,
   staff_name TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('tiffin', 'overtime', 'extra_ot', 'advance', 'salary_paid')),
+  type TEXT NOT NULL,
   units INTEGER NOT NULL DEFAULT 1,
   amount NUMERIC(12,2) NOT NULL,
   entry_date DATE NOT NULL DEFAULT CURRENT_DATE,
@@ -152,13 +159,18 @@ CREATE TABLE IF NOT EXISTS public.raw_materials (
   supplier_name TEXT NOT NULL,
   qty_kg NUMERIC(12,2) NOT NULL,
   rate_per_kg NUMERIC(12,2) NOT NULL,
+  previous_due NUMERIC(12,2) NOT NULL DEFAULT 0,
   total_cost NUMERIC(12,2) NOT NULL,
   paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
   due_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
   payment_method TEXT NOT NULL DEFAULT 'Cash',
+  bank_name TEXT DEFAULT '',
+  sender_number TEXT DEFAULT '',
+  trx_id TEXT DEFAULT '',
   purchase_date DATE NOT NULL DEFAULT CURRENT_DATE,
   note TEXT DEFAULT '',
-  recorded_by TEXT NOT NULL
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.van_drivers (
@@ -167,6 +179,10 @@ CREATE TABLE IF NOT EXISTS public.van_drivers (
   phone TEXT NOT NULL,
   address TEXT DEFAULT '',
   rate_per_piece NUMERIC(10,2) NOT NULL DEFAULT 2.5,
+  rate_double NUMERIC(10,2) DEFAULT 3.0,
+  rate_single NUMERIC(10,2) DEFAULT 2.5,
+  rate_7inch NUMERIC(10,2) DEFAULT 2.0,
+  rate_4inch NUMERIC(10,2) DEFAULT 1.5,
   photo_url TEXT DEFAULT '',
   active BOOLEAN NOT NULL DEFAULT true
 );
@@ -175,13 +191,23 @@ CREATE TABLE IF NOT EXISTS public.van_delivery_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   driver_id UUID NOT NULL REFERENCES public.van_drivers(id) ON DELETE CASCADE,
   driver_name TEXT NOT NULL,
+  entry_type TEXT NOT NULL DEFAULT 'delivery',
   delivery_date DATE NOT NULL DEFAULT CURRENT_DATE,
-  pieces_delivered INTEGER NOT NULL,
-  rate_per_piece NUMERIC(10,2) NOT NULL,
-  total_wage NUMERIC(12,2) NOT NULL,
+  pieces_delivered INTEGER NOT NULL DEFAULT 0,
+  double_qty INTEGER DEFAULT 0,
+  single_qty INTEGER DEFAULT 0,
+  seven_inch_qty INTEGER DEFAULT 0,
+  four_inch_qty INTEGER DEFAULT 0,
+  other_item_name TEXT DEFAULT '',
+  other_qty INTEGER DEFAULT 0,
+  other_rate NUMERIC(10,2) DEFAULT 0,
+  courier_location TEXT DEFAULT '',
+  rate_per_piece NUMERIC(10,2) NOT NULL DEFAULT 0,
+  total_wage NUMERIC(12,2) NOT NULL DEFAULT 0,
   paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
   note TEXT DEFAULT '',
-  recorded_by TEXT NOT NULL
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.bank_loans (
@@ -226,8 +252,13 @@ CREATE TABLE IF NOT EXISTS public.stock_movements (
 CREATE TABLE IF NOT EXISTS public.expenses (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   category TEXT NOT NULL,
+  sub_type TEXT DEFAULT '',
   title TEXT NOT NULL,
   amount NUMERIC(12,2) NOT NULL,
+  payment_method TEXT NOT NULL DEFAULT 'Cash',
+  bank_name TEXT DEFAULT '',
+  sender_number TEXT DEFAULT '',
+  trx_id TEXT DEFAULT '',
   expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
   note TEXT DEFAULT '',
   recorded_by TEXT NOT NULL,
@@ -269,6 +300,132 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 6. Production, Making Orders, Return/Damage & Load/Unload Tables
+CREATE TABLE IF NOT EXISTS public.load_unload_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  mode TEXT NOT NULL CHECK (mode IN ('load', 'unload')),
+  party_name TEXT NOT NULL,
+  material_type TEXT NOT NULL,
+  qty INTEGER NOT NULL DEFAULT 0,
+  rate_per_unit NUMERIC(10,2) NOT NULL DEFAULT 5,
+  total_wage NUMERIC(12,2) NOT NULL DEFAULT 0,
+  payment_method TEXT NOT NULL DEFAULT 'Cash',
+  bank_name TEXT DEFAULT '',
+  staff_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  staff_names JSONB NOT NULL DEFAULT '[]'::jsonb,
+  manual_helpers TEXT DEFAULT '',
+  entry_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  note TEXT DEFAULT '',
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.production_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  prod_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  machine_name TEXT NOT NULL,
+  shift TEXT NOT NULL CHECK (shift IN ('day', 'night')),
+  die_name TEXT NOT NULL,
+  operator_1 TEXT NOT NULL,
+  operator_2 TEXT DEFAULT '',
+  good_qty INTEGER NOT NULL DEFAULT 0,
+  bad_qty INTEGER NOT NULL DEFAULT 0,
+  net_good_qty INTEGER NOT NULL DEFAULT 0,
+  linked_product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
+  synced_to_stock BOOLEAN NOT NULL DEFAULT false,
+  note TEXT DEFAULT '',
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.return_damages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
+  party_name TEXT NOT NULL,
+  party_address TEXT DEFAULT '',
+  party_phone TEXT NOT NULL,
+  order_code TEXT DEFAULT '',
+  product_id UUID REFERENCES public.products(id) ON DELETE SET NULL,
+  product_description TEXT NOT NULL,
+  qty INTEGER NOT NULL DEFAULT 1,
+  rate NUMERIC(12,2) NOT NULL DEFAULT 0,
+  total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  mode TEXT NOT NULL CHECK (mode IN ('money_less', 'replacement')),
+  return_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  note TEXT DEFAULT '',
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.making_orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_name TEXT NOT NULL,
+  address TEXT DEFAULT '',
+  phone TEXT NOT NULL,
+  product_description TEXT NOT NULL,
+  qty INTEGER NOT NULL DEFAULT 1,
+  rate NUMERIC(12,2) NOT NULL DEFAULT 0,
+  total_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  due_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Pending',
+  payments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  order_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  note TEXT DEFAULT '',
+  recorded_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.deleted_records (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  entity_type TEXT NOT NULL,
+  label TEXT NOT NULL,
+  summary TEXT DEFAULT '',
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  deleted_by TEXT NOT NULL,
+  deleted_role TEXT NOT NULL,
+  deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Safe Column Upgrades for Existing Databases
+ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
+ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
+ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS trx_id TEXT DEFAULT '';
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
+
+ALTER TABLE public.raw_materials ADD COLUMN IF NOT EXISTS previous_due NUMERIC(12,2) NOT NULL DEFAULT 0;
+ALTER TABLE public.raw_materials ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
+ALTER TABLE public.raw_materials ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
+ALTER TABLE public.raw_materials ADD COLUMN IF NOT EXISTS trx_id TEXT DEFAULT '';
+ALTER TABLE public.raw_materials ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.van_drivers ADD COLUMN IF NOT EXISTS rate_double NUMERIC(10,2) DEFAULT 3.0;
+ALTER TABLE public.van_drivers ADD COLUMN IF NOT EXISTS rate_single NUMERIC(10,2) DEFAULT 2.5;
+ALTER TABLE public.van_drivers ADD COLUMN IF NOT EXISTS rate_7inch NUMERIC(10,2) DEFAULT 2.0;
+ALTER TABLE public.van_drivers ADD COLUMN IF NOT EXISTS rate_4inch NUMERIC(10,2) DEFAULT 1.5;
+
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS entry_type TEXT NOT NULL DEFAULT 'delivery';
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS double_qty INTEGER DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS single_qty INTEGER DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS seven_inch_qty INTEGER DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS four_inch_qty INTEGER DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS other_item_name TEXT DEFAULT '';
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS other_qty INTEGER DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS other_rate NUMERIC(10,2) DEFAULT 0;
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS courier_location TEXT DEFAULT '';
+ALTER TABLE public.van_delivery_logs ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS sub_type TEXT DEFAULT '';
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'Cash';
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
+ALTER TABLE public.expenses ADD COLUMN IF NOT EXISTS trx_id TEXT DEFAULT '';
+
+-- Drop restrictive constraint on staff_ledger.type if older schema exists
+ALTER TABLE public.staff_ledger DROP CONSTRAINT IF EXISTS staff_ledger_type_check;
+
 -- Enable RLS
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
@@ -288,12 +445,90 @@ ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.reviews ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.load_unload_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.production_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.return_damages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.making_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.deleted_records ENABLE ROW LEVEL SECURITY;
 
--- Public Read Policies
-CREATE POLICY "Public read active products" ON public.products FOR SELECT USING (active = true);
-CREATE POLICY "Public read active coupons" ON public.coupons FOR SELECT USING (active = true);
-CREATE POLICY "Public read reviews" ON public.reviews FOR SELECT USING (true);
-CREATE POLICY "Public insert reviews" ON public.reviews FOR INSERT WITH CHECK (true);
+-- Idempotent RLS Policies (Fixes ERROR 42710 & Permission Denied across anon/authenticated)
+DROP POLICY IF EXISTS "Public read active products" ON public.products;
+DROP POLICY IF EXISTS "ERP full access products" ON public.products;
+CREATE POLICY "ERP full access products" ON public.products FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public read active coupons" ON public.coupons;
+DROP POLICY IF EXISTS "ERP full access coupons" ON public.coupons;
+CREATE POLICY "ERP full access coupons" ON public.coupons FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public read reviews" ON public.reviews;
+DROP POLICY IF EXISTS "Public insert reviews" ON public.reviews;
+DROP POLICY IF EXISTS "ERP full access reviews" ON public.reviews;
+CREATE POLICY "ERP full access reviews" ON public.reviews FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access customers" ON public.customers;
+CREATE POLICY "ERP full access customers" ON public.customers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access baki_transactions" ON public.baki_transactions;
+CREATE POLICY "ERP full access baki_transactions" ON public.baki_transactions FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access orders" ON public.orders;
+CREATE POLICY "ERP full access orders" ON public.orders FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access order_items" ON public.order_items;
+CREATE POLICY "ERP full access order_items" ON public.order_items FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access staff_members" ON public.staff_members;
+CREATE POLICY "ERP full access staff_members" ON public.staff_members FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access staff_ledger" ON public.staff_ledger;
+CREATE POLICY "ERP full access staff_ledger" ON public.staff_ledger FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access raw_materials" ON public.raw_materials;
+CREATE POLICY "ERP full access raw_materials" ON public.raw_materials FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access van_drivers" ON public.van_drivers;
+CREATE POLICY "ERP full access van_drivers" ON public.van_drivers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access van_delivery_logs" ON public.van_delivery_logs;
+CREATE POLICY "ERP full access van_delivery_logs" ON public.van_delivery_logs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access bank_loans" ON public.bank_loans;
+CREATE POLICY "ERP full access bank_loans" ON public.bank_loans FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access suppliers" ON public.suppliers;
+CREATE POLICY "ERP full access suppliers" ON public.suppliers FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access stock_movements" ON public.stock_movements;
+CREATE POLICY "ERP full access stock_movements" ON public.stock_movements FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access expenses" ON public.expenses;
+CREATE POLICY "ERP full access expenses" ON public.expenses FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access audit_logs" ON public.audit_logs;
+CREATE POLICY "ERP full access audit_logs" ON public.audit_logs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access app_settings" ON public.app_settings;
+CREATE POLICY "ERP full access app_settings" ON public.app_settings FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access load_unload_logs" ON public.load_unload_logs;
+CREATE POLICY "ERP full access load_unload_logs" ON public.load_unload_logs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access production_logs" ON public.production_logs;
+CREATE POLICY "ERP full access production_logs" ON public.production_logs FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access return_damages" ON public.return_damages;
+CREATE POLICY "ERP full access return_damages" ON public.return_damages FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access making_orders" ON public.making_orders;
+CREATE POLICY "ERP full access making_orders" ON public.making_orders FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "ERP full access deleted_records" ON public.deleted_records;
+CREATE POLICY "ERP full access deleted_records" ON public.deleted_records FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+-- Explicit Grants for Publishable / Anon / Authenticated Roles (Fixes Permission Denied)
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;
 
 -- Atomic RPC: Place Order
 CREATE OR REPLACE FUNCTION public.place_order_atomic(

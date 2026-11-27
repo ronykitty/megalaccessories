@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { BD_BANKS } from '../../data/seedData';
 import type { DeliveryZone, Order, OrderItem, PaymentMethod } from '../../types';
 import { formatBDT, trackMarketingEvent } from '../../utils/format';
 import { ProductImage } from './ProductImage';
@@ -36,8 +37,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
-  const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('inside_dhaka');
+  const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('transport');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  const [bankName, setBankName] = useState(BD_BANKS[0]);
+  const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
   const [couponInput, setCouponInput] = useState('');
   const [appliedCouponCode, setAppliedCouponCode] = useState('');
@@ -47,6 +50,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
 
   if (!open) return null;
 
@@ -72,8 +76,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
 
   const subtotal = resolvedLines.reduce((acc, item) => acc + item.lineTotal, 0);
   const freeThreshold = settings.freeDeliveryThreshold;
-  const remainingForFree = Math.max(0, freeThreshold - subtotal);
-  const freeProgress = Math.min(100, Math.round((subtotal / Math.max(1, freeThreshold)) * 100));
 
   const activeCoupon = coupons.find(
     (c) => c.active && c.code.toUpperCase() === appliedCouponCode.toUpperCase()
@@ -94,7 +96,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
         : settings.transportBookingFee;
 
   const deliveryFee =
-    deliveryZone === 'inside_dhaka' && subtotal >= freeThreshold ? 0 : baseDeliveryFee;
+    freeThreshold > 0 && deliveryZone === 'inside_dhaka' && subtotal >= freeThreshold
+      ? 0
+      : baseDeliveryFee;
   const netTotal = Math.max(0, subtotal - couponDiscount + deliveryFee);
 
   const handleApplyCoupon = () => {
@@ -115,7 +119,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
 
   const handleCustomerLookup = () => {
     if (!customerPhone.trim()) {
-      setAccountStatus('Enter your phone number to autofill.');
+      setAccountStatus('অটো-ফিল করতে মোবাইল নাম্বার লিখুন।');
       return;
     }
     const cust = customerSignInOrRegister(
@@ -130,11 +134,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
       setDeliveryZone(cust.defaultZone);
       setAccountStatus(
         cust.totalOrders > 0
-          ? `Welcome back, ${cust.name} (${cust.totalOrders} past orders)`
-          : `Profile saved for ${cust.name}`
+          ? `স্বাগতম, ${cust.name} (পূর্বের অর্ডার: ${cust.totalOrders}টি)`
+          : `প্রোফাইল পাওয়া গেছে: ${cust.name}`
       );
     } else {
-      setAccountStatus('No saved profile for this phone (or incorrect PIN). Fill details below.');
+      setAccountStatus('এই নাম্বারে সেভ করা তথ্য নেই — নিচে নাম ও ঠিকানা লিখুন।');
     }
   };
 
@@ -143,11 +147,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
     setSubmitError('');
     if (!resolvedLines.length) return;
     if (!customerName.trim() || !customerPhone.trim() || !customerAddress.trim()) {
-      setSubmitError('Please enter your name, phone number, and full delivery address.');
+      setSubmitError('দয়া করে আপনার নাম, মোবাইল নাম্বার এবং সম্পূর্ণ ঠিকানা লিখুন।');
       return;
     }
-    if ((paymentMethod === 'bKash' || paymentMethod === 'Nagad') && !trxId.trim()) {
-      setSubmitError(`Please enter your ${paymentMethod} Transaction ID (TrxID).`);
+    const isMfs =
+      paymentMethod === 'bKash' || paymentMethod === 'Nagad' || paymentMethod === 'Rocket';
+    if (isMfs && (!senderNumber.trim() || !trxId.trim())) {
+      setSubmitError(`${paymentMethod} প্রেরকের মোবাইল নাম্বার এবং TrxID লিখুন।`);
       return;
     }
 
@@ -175,7 +181,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
       paymentMethod,
       paymentStatus: paymentMethod === 'COD' ? 'Due' : 'Paid',
       paidAmount: paymentMethod === 'COD' ? 0 : netTotal,
-      trxId: trxId.trim(),
+      bankName: paymentMethod === 'Bank' ? bankName : undefined,
+      senderNumber: isMfs ? senderNumber.trim() : undefined,
+      trxId: trxId.trim() || undefined,
       couponCode: appliedCouponCode || undefined,
       deliveryFee,
       discountTotal: couponDiscount,
@@ -185,7 +193,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
 
     setSubmitting(false);
     if (!result.ok || !result.order) {
-      setSubmitError(result.error ?? 'Could not place order.');
+      setSubmitError(result.error ?? 'অর্ডার সম্পন্ন করা যায়নি।');
       return;
     }
 
@@ -201,6 +209,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
     );
 
     clearCart();
+    setSenderNumber('');
+    setTrxId('');
     setConfirmedOrder(result.order);
   };
 
@@ -211,9 +221,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <ShoppingBag className="w-5 h-5 text-teal-700" />
+            <ShoppingBag className="w-5 h-5 text-blue-900" />
             <h2 className="text-base font-bold text-slate-900">
-              Shopping Bag ({resolvedLines.reduce((s, l) => s + l.line.qty, 0)})
+              অর্ডার ব্যাগ ({resolvedLines.reduce((s, l) => s + l.line.qty, 0)})
             </h2>
           </div>
           <button
@@ -221,7 +231,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
               setConfirmedOrder(null);
               onClose();
             }}
-            aria-label="Close bag"
+            aria-label="বন্ধ করুন"
             className="w-10 h-10 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
           >
             <X className="w-4 h-4" />
@@ -230,18 +240,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
 
         {confirmedOrder ? (
           <div className="flex-1 overflow-y-auto p-6 flex flex-col justify-center">
-            <div className="border border-teal-200 bg-teal-50/50 rounded-xl p-6 text-center space-y-3">
-              <CheckCircle2 className="w-12 h-12 text-teal-700 mx-auto" />
-              <h3 className="text-xl font-bold text-slate-900">Order Confirmed</h3>
+            <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl p-6 text-center space-y-3">
+              <CheckCircle2 className="w-12 h-12 text-emerald-700 mx-auto" />
+              <h3 className="text-xl font-bold text-slate-900">অর্ডার কনফার্ম হয়েছে</h3>
               <p className="text-sm text-slate-600">
-                Thank you, <strong>{confirmedOrder.customerName}</strong>. Your order code is:
+                ধন্যবাদ, <strong>{confirmedOrder.customerName}</strong>। আপনার চালান কোড:
               </p>
               <div className="inline-block px-4 py-2 bg-white border border-slate-200 rounded-lg font-mono font-bold text-lg text-slate-900">
                 {confirmedOrder.orderCode}
               </div>
               <p className="text-xs text-slate-500">
-                Net Payable: <strong className="font-mono">{formatBDT(confirmedOrder.netTotal)}</strong> ·{' '}
-                {confirmedOrder.paymentMethod}
+                মোট বিল: <strong className="font-mono">{formatBDT(confirmedOrder.netTotal)}</strong>{' '}
+                · {confirmedOrder.paymentMethod}
+              </p>
+              <p className="text-xs text-slate-600">
+                হেল্পলাইন (ম্যানেজার):{' '}
+                <strong className="font-mono">{settings.managerPhone}</strong>
               </p>
               <div className="pt-3 flex flex-col sm:flex-row gap-2.5 justify-center">
                 <button
@@ -252,9 +266,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                     onClose();
                     onTrackOrder(code);
                   }}
-                  className="px-4 py-2.5 bg-teal-700 text-white text-sm font-medium rounded-lg hover:bg-teal-800"
+                  className="px-4 py-2.5 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-950"
                 >
-                  Track Live Status
+                  লাইভ স্ট্যাটাস ট্র্যাক করুন
                 </button>
                 <button
                   type="button"
@@ -264,12 +278,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                   }}
                   className="px-4 py-2.5 bg-white border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50"
                 >
-                  Continue Shopping
+                  শপিং চালিয়ে যান
                 </button>
               </div>
             </div>
           </div>
-          ) : resolvedLines.length === 0 ? (
+        ) : resolvedLines.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <ShoppingBag className="w-12 h-12 text-slate-300 mb-3 stroke-[1.5]" />
             <h3 className="text-base font-semibold text-slate-900">আপনার অর্ডার ব্যাগ খালি</h3>
@@ -279,82 +293,102 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
-            {/* Free Delivery Progress Bar */}
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
-              <div className="flex items-center justify-between text-xs mb-2">
-                <span className="flex items-center gap-1.5 font-medium text-slate-700">
-                  <Truck className="w-4 h-4 text-blue-900" />
-                  {remainingForFree === 0
-                    ? 'ফ্রি ঢাকা ডেলিভারি আনলক হয়েছে'
-                    : `ফ্রি ঢাকা ডেলিভারির জন্য আরও ${formatBDT(remainingForFree)} যোগ করুন`}
-                </span>
-                <span className="font-mono tabular-nums text-slate-500">{freeProgress}%</span>
-              </div>
-              <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-blue-900 transition-all duration-300"
-                  style={{ width: `${freeProgress}%` }}
-                />
-              </div>
+            {/* Logistics Banner */}
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center gap-2.5 text-xs text-slate-700">
+              <Truck className="w-4 h-4 text-blue-900 shrink-0" />
+              <span>
+                সারাদেশে ট্রান্সপোর্ট ও কুরিয়ারে ডেলিভারি। ম্যানেজার:{' '}
+                <strong className="font-mono">{settings.managerPhone}</strong>
+              </span>
             </div>
 
             {/* Cart Items */}
             <div className="space-y-3">
-              {resolvedLines.map(({ line, product, isWholesale, lineTotal }) => (
-                <div
-                  key={`${line.productId}-${line.color}`}
-                  className="flex gap-3.5 p-3 border border-slate-200 rounded-lg bg-white"
-                >
-                  <div className="w-16 h-16 rounded-md overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
-                    <ProductImage
-                      src={product.imageUrl}
-                      alt={product.name}
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="text-sm font-semibold text-slate-900 truncate">{product.name}</h4>
-                      <button
-                        type="button"
-                        onClick={() => removeFromCart(line.productId, line.color)}
-                        aria-label="মুছুন"
-                        className="text-slate-400 hover:text-rose-600 p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+              {resolvedLines.map(({ line, product, isWholesale, lineTotal }) => {
+                const key = `${line.productId}-${line.color}`;
+                const draftVal = qtyDrafts[key] ?? String(line.qty);
+                return (
+                  <div
+                    key={key}
+                    className="flex gap-3.5 p-3 border border-slate-200 rounded-lg bg-white"
+                  >
+                    <div className="w-16 h-16 rounded-md overflow-hidden border border-slate-200 shrink-0 bg-slate-50">
+                      <ProductImage
+                        src={product.imageUrl}
+                        alt={product.name}
+                        className="w-full h-full object-contain"
+                      />
                     </div>
-                    <p className="text-xs text-slate-500">
-                      {line.color} · {product.capacitySize}
-                      {isWholesale ? ' · হোলসেল দর' : ''}
-                    </p>
-                    <div className="mt-2 flex items-center justify-between">
-                      <div className="flex items-center border border-slate-200 rounded-md">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <h4 className="text-sm font-semibold text-slate-900 truncate">
+                          {product.name}
+                        </h4>
                         <button
                           type="button"
-                          onClick={() => updateCartQty(line.productId, line.color, line.qty - 1)}
-                          className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-slate-900"
+                          onClick={() => removeFromCart(line.productId, line.color)}
+                          aria-label="মুছুন"
+                          className="text-slate-400 hover:text-rose-600 p-1"
                         >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="w-8 text-center font-mono text-xs font-semibold tabular-nums">
-                          {line.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => updateCartQty(line.productId, line.color, line.qty + 1)}
-                          className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-slate-900"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <span className="font-mono font-semibold text-sm tabular-nums text-slate-900">
-                        {formatBDT(lineTotal)}
-                      </span>
+                      <p className="text-xs text-slate-500">
+                        {line.color} · {product.capacitySize}
+                        {isWholesale ? ' · হোলসেল দর' : ''}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <div className="flex items-center border border-slate-200 rounded-md">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = Math.max(1, line.qty - 1);
+                              setQtyDrafts((d) => ({ ...d, [key]: String(next) }));
+                              updateCartQty(line.productId, line.color, next);
+                            }}
+                            className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-slate-900"
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <input
+                            type="number"
+                            min={1}
+                            value={draftVal}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setQtyDrafts((d) => ({ ...d, [key]: raw }));
+                              const parsed = Number(raw);
+                              if (raw !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                                updateCartQty(line.productId, line.color, Math.floor(parsed));
+                              }
+                            }}
+                            onBlur={() => {
+                              const parsed = Math.max(1, Math.floor(Number(draftVal) || 1));
+                              setQtyDrafts((d) => ({ ...d, [key]: String(parsed) }));
+                              updateCartQty(line.productId, line.color, parsed);
+                            }}
+                            className="w-12 text-center font-mono text-xs font-semibold tabular-nums focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = line.qty + 1;
+                              setQtyDrafts((d) => ({ ...d, [key]: String(next) }));
+                              updateCartQty(line.productId, line.color, next);
+                            }}
+                            className="w-8 h-8 flex items-center justify-center text-slate-600 hover:text-slate-900"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <span className="font-mono font-semibold text-sm tabular-nums text-slate-900">
+                          {formatBDT(lineTotal)}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Coupon Code */}
@@ -362,7 +396,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="কুপন কোড (যেমন: MEGAL5, DEALER500)"
+                  placeholder="কুপন কোড (যেমন: MEGAL5, BULK500)"
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value)}
                   className="flex-1 h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:border-blue-900"
@@ -377,23 +411,27 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
               </div>
               {couponError && <p className="text-xs text-rose-600">{couponError}</p>}
               {appliedCouponCode && !couponError && (
-                <p className="text-xs text-teal-700 font-medium">
-                  Coupon {appliedCouponCode} applied (-{formatBDT(couponDiscount)})
+                <p className="text-xs text-emerald-700 font-medium">
+                  কুপন {appliedCouponCode} প্রয়োগ হয়েছে (-{formatBDT(couponDiscount)})
                 </p>
               )}
             </div>
 
             {/* Checkout Form */}
-            <form id="storefront-checkout-form" onSubmit={handleCheckout} className="space-y-3.5 pt-3 border-t border-slate-200">
+            <form
+              id="storefront-checkout-form"
+              onSubmit={handleCheckout}
+              className="space-y-3.5 pt-3 border-t border-slate-200"
+            >
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Delivery & Payment</h3>
+                <h3 className="text-sm font-bold text-slate-900">ডেলিভারি ও পেমেন্ট তথ্য</h3>
                 <button
                   type="button"
                   onClick={handleCustomerLookup}
-                  className="text-xs font-medium text-teal-700 hover:text-teal-900 flex items-center gap-1"
+                  className="text-xs font-medium text-blue-900 hover:text-blue-950 flex items-center gap-1"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  Autofill by Phone
+                  ফোন দিয়ে অটো-ফিল
                 </button>
               </div>
 
@@ -407,48 +445,56 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                 <input
                   type="tel"
                   required
-                  placeholder="Phone (e.g. 01712345678)"
+                  placeholder="মোবাইল (যেমন: 01712345678)"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-teal-700"
+                  className="h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-blue-900"
                 />
                 <input
                   type="password"
-                  placeholder="Optional 4-digit PIN"
+                  placeholder="ঐচ্ছিক ৪ সংখ্যার পিন"
                   value={lookupPin}
                   onChange={(e) => setLookupPin(e.target.value)}
-                  className="h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-teal-700"
+                  className="h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-blue-900"
                 />
               </div>
 
               <input
                 type="text"
                 required
-                placeholder="Full Name / Shop Name"
+                placeholder="আপনার নাম / প্রতিষ্ঠানের নাম"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
               />
 
               <textarea
                 required
                 rows={2}
-                placeholder="Full Delivery Address (House, Road, Area, Thana, District)"
+                placeholder="ডেলিভারির সম্পূর্ণ ঠিকানা (দোকান/বাড়ি, বাজার, থানা, জেলা)"
                 value={customerAddress}
                 onChange={(e) => setCustomerAddress(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-teal-700"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
               />
 
               {/* Delivery Zone */}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Delivery Zone
+                  ডেলিভারি মাধ্যম
                 </label>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { id: 'inside_dhaka', label: 'Inside Dhaka', fee: settings.insideDhakaFee },
-                    { id: 'outside_dhaka', label: 'Outside Dhaka', fee: settings.outsideDhakaFee },
-                    { id: 'transport', label: 'Transport Book', fee: settings.transportBookingFee },
+                    {
+                      id: 'transport',
+                      label: 'সারাদেশে ট্রান্সপোর্ট',
+                      fee: settings.transportBookingFee,
+                    },
+                    { id: 'inside_dhaka', label: 'ঢাকার ভেতরে', fee: settings.insideDhakaFee },
+                    {
+                      id: 'outside_dhaka',
+                      label: 'ঢাকার বাইরে কুরিয়ার',
+                      fee: settings.outsideDhakaFee,
+                    },
                   ].map((zone) => (
                     <button
                       key={zone.id}
@@ -456,15 +502,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                       onClick={() => setDeliveryZone(zone.id as DeliveryZone)}
                       className={`p-2 text-left rounded-lg border text-xs transition-colors ${
                         deliveryZone === zone.id
-                          ? 'border-teal-700 bg-teal-50 text-teal-900'
+                          ? 'border-blue-900 bg-blue-50 text-blue-950'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
                       <span className="font-semibold block truncate">{zone.label}</span>
-                      <span className="font-mono text-[11px] text-slate-500">
-                        {zone.id === 'inside_dhaka' && subtotal >= freeThreshold
-                          ? 'Free'
-                          : formatBDT(zone.fee)}
+                      <span className="font-mono text-[10px] text-slate-500">
+                        {zone.fee > 0 ? formatBDT(zone.fee) : 'অর্ডার অনুযায়ী'}
                       </span>
                     </button>
                   ))}
@@ -474,42 +518,83 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
               {/* Payment Method */}
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Payment Method
+                  পেমেন্ট মাধ্যম
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['COD', 'bKash', 'Nagad'] as PaymentMethod[]).map((method) => (
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {(['COD', 'Bank', 'bKash', 'Nagad', 'Rocket'] as PaymentMethod[]).map((method) => (
                     <button
                       key={method}
                       type="button"
                       onClick={() => setPaymentMethod(method)}
-                      className={`h-10 text-xs font-semibold rounded-lg border transition-colors ${
+                      className={`h-9 text-xs font-semibold rounded-lg border transition-colors ${
                         paymentMethod === method
-                          ? 'border-teal-700 bg-teal-50 text-teal-900'
+                          ? 'border-blue-900 bg-blue-50 text-blue-950'
                           : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      {method === 'COD' ? 'Cash on Delivery' : method}
+                      {method === 'COD' ? 'ক্যাশ' : method === 'Bank' ? 'ব্যাংক' : method}
                     </button>
                   ))}
                 </div>
 
-                {(paymentMethod === 'bKash' || paymentMethod === 'Nagad') && (
+                {paymentMethod === 'Bank' && (
                   <div className="mt-2.5 p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                    <p className="text-xs text-slate-700">
-                      Send Money to{' '}
-                      <strong className="font-mono">
-                        {paymentMethod === 'bKash' ? settings.bkashNumber : settings.nagadNumber}
-                      </strong>{' '}
-                      and enter TrxID below:
-                    </p>
+                    <label className="block text-xs font-medium text-slate-700">
+                      কোন ব্যাংকের মাধ্যমে পেমেন্ট করবেন:
+                    </label>
+                    <select
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                      className="w-full h-9 px-2.5 text-xs border border-slate-300 rounded-md bg-white"
+                    >
+                      {BD_BANKS.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
                     <input
                       type="text"
-                      required
-                      placeholder={`Enter ${paymentMethod} TrxID`}
+                      placeholder="ব্যাংক রেফারেন্স / ট্রানজেকশন নং (ঐচ্ছিক)"
                       value={trxId}
                       onChange={(e) => setTrxId(e.target.value)}
-                      className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md font-mono uppercase bg-white focus:outline-none focus:border-teal-700"
+                      className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md font-mono bg-white"
                     />
+                  </div>
+                )}
+
+                {(paymentMethod === 'bKash' ||
+                  paymentMethod === 'Nagad' ||
+                  paymentMethod === 'Rocket') && (
+                  <div className="mt-2.5 p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                    <p className="text-xs text-slate-700">
+                      আমাদের {paymentMethod} নাম্বার:{' '}
+                      <strong className="font-mono">
+                        {paymentMethod === 'bKash'
+                          ? settings.bkashNumber
+                          : paymentMethod === 'Nagad'
+                            ? settings.nagadNumber
+                            : settings.rocketNumber}
+                      </strong>
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="tel"
+                        required
+                        placeholder={`প্রেরকের ${paymentMethod} নাম্বার`}
+                        value={senderNumber}
+                        onChange={(e) => setSenderNumber(e.target.value)}
+                        className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md font-mono bg-white focus:outline-none focus:border-blue-900"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder={`${paymentMethod} TrxID`}
+                        value={trxId}
+                        onChange={(e) => setTrxId(e.target.value)}
+                        className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md font-mono uppercase bg-white focus:outline-none focus:border-blue-900"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -528,23 +613,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
           <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 space-y-3">
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-slate-600">
-                <span>Subtotal</span>
+                <span>সাবটোটাল</span>
                 <span className="font-mono tabular-nums">{formatBDT(subtotal)}</span>
               </div>
               {couponDiscount > 0 && (
-                <div className="flex justify-between text-teal-700">
-                  <span>Coupon ({appliedCouponCode})</span>
+                <div className="flex justify-between text-emerald-700">
+                  <span>কুপন ({appliedCouponCode})</span>
                   <span className="font-mono tabular-nums">-{formatBDT(couponDiscount)}</span>
                 </div>
               )}
-              <div className="flex justify-between text-slate-600">
-                <span>Delivery / Transport</span>
-                <span className="font-mono tabular-nums">
-                  {deliveryFee === 0 ? 'Free' : formatBDT(deliveryFee)}
-                </span>
-              </div>
+              {deliveryFee > 0 && (
+                <div className="flex justify-between text-slate-600">
+                  <span>ডেলিভারি / ট্রান্সপোর্ট</span>
+                  <span className="font-mono tabular-nums">{formatBDT(deliveryFee)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-1 border-t border-slate-200">
-                <span>Net Payable</span>
+                <span>মোট প্রদেয়</span>
                 <span className="font-mono tabular-nums">{formatBDT(netTotal)}</span>
               </div>
             </div>
@@ -553,9 +638,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
               type="submit"
               form="storefront-checkout-form"
               disabled={submitting}
-              className="w-full h-11 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-400 text-white text-sm font-semibold rounded-lg transition-colors"
+              className="w-full h-11 bg-blue-900 hover:bg-blue-950 disabled:bg-slate-400 text-white text-sm font-semibold rounded-lg transition-colors"
             >
-              {submitting ? 'Confirming Order...' : `Confirm Order · ${formatBDT(netTotal)}`}
+              {submitting ? 'অর্ডার প্রসেস হচ্ছে...' : `অর্ডার কনফার্ম করুন · ${formatBDT(netTotal)}`}
             </button>
           </div>
         )}

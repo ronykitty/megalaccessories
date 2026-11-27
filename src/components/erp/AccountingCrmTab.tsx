@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Printer, Upload, Users, Wallet } from 'lucide-react';
+import { Download, Printer, RotateCcw, Upload, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { LOGO_HORIZONTAL } from '../../data/seedData';
 import type { UserRole } from '../../types';
@@ -11,6 +11,16 @@ interface AccountingCrmTabProps {
 }
 
 type ReportPeriod = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+function isBankChannel(method?: string): boolean {
+  return (
+    method === 'Bank' ||
+    method === 'Cheque' ||
+    method === 'bKash' ||
+    method === 'Nagad' ||
+    method === 'Rocket'
+  );
+}
 
 export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
   role,
@@ -31,22 +41,34 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     vanDrivers,
     vanLogs,
     bankLoans,
+    loadUnloadLogs,
+    productionLogs,
+    returnDamages,
+    makingOrders,
+    deletedItems,
     coupons,
     reviews,
     settings,
+    authUser,
     addSupplier,
     recordSupplierPayment,
+    restoreDeletedRecord,
     importFullBackup,
   } = useStore();
 
   const isSuperAdmin = role === 'super_admin';
-  const canViewReports = role === 'super_admin' || role === 'manager';
+  const canRestore = isSuperAdmin || Boolean(authUser?.permissions?.canRestoreDeleted);
+  const canViewReports =
+    role === 'super_admin' ||
+    role === 'manager' ||
+    Boolean(authUser?.permissions?.canViewReports);
 
   const [subTab, setSubTab] = useState<'reports' | 'crm' | 'suppliers' | 'audit' | 'backup'>(
     canViewReports ? initialView : 'crm'
   );
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
   const [refDate, setRefDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [restoreMsg, setRestoreMsg] = useState('');
 
   // Supplier Payment & Add
   const [paySupId, setPaySupId] = useState(suppliers[0]?.id ?? '');
@@ -57,7 +79,69 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
   const [supAddr, setSupAddr] = useState('');
   const [backupNotice, setBackupNotice] = useState('');
 
-  // Connected Financial Report Window Calculation
+  // Live Cash & Bank Balance across the company
+  const companyBalances = useMemo(() => {
+    let cashIn = 0;
+    let bankIn = 0;
+    orders
+      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Returned')
+      .forEach((o) => {
+        if (isBankChannel(o.paymentMethod)) bankIn += o.paidAmount;
+        else cashIn += o.paidAmount;
+      });
+    bakiTransactions
+      .filter((b) => b.type === 'payment_received')
+      .forEach((b) => {
+        if (isBankChannel(b.paymentMethod)) bankIn += b.paidAmount;
+        else cashIn += b.paidAmount;
+      });
+    makingOrders.forEach((m) =>
+      m.payments.forEach((p) => {
+        if (isBankChannel(p.paymentMethod)) bankIn += p.amount;
+        else cashIn += p.amount;
+      })
+    );
+
+    let cashOut = 0;
+    let bankOut = 0;
+    rawMaterials.forEach((r) => {
+      if (isBankChannel(r.paymentMethod)) bankOut += r.paidAmount;
+      else cashOut += r.paidAmount;
+    });
+    expenses.forEach((e) => {
+      if (isBankChannel(e.paymentMethod)) bankOut += e.amount;
+      else cashOut += e.amount;
+    });
+    loadUnloadLogs.forEach((l) => {
+      if (isBankChannel(l.paymentMethod)) bankOut += l.totalWage;
+      else cashOut += l.totalWage;
+    });
+    vanLogs.forEach((v) => {
+      cashOut += v.paidAmount;
+    });
+    staffLedger
+      .filter((e) => e.type !== 'load_unload')
+      .forEach((e) => {
+        cashOut += e.amount;
+      });
+
+    const cashBalance = (settings.openingCashBalance || 0) + cashIn - cashOut;
+    const bankBalance = (settings.openingBankBalance || 0) + bankIn - bankOut;
+    return { cashBalance, bankBalance, total: cashBalance + bankBalance };
+  }, [
+    bakiTransactions,
+    expenses,
+    loadUnloadLogs,
+    makingOrders,
+    orders,
+    rawMaterials,
+    settings.openingBankBalance,
+    settings.openingCashBalance,
+    staffLedger,
+    vanLogs,
+  ]);
+
+  // Connected Financial & Production Report Window Calculation
   const reportData = useMemo(() => {
     const anchor = new Date(`${refDate}T12:00:00`);
     const end = new Date(anchor);
@@ -97,7 +181,12 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       .filter((b) => b.type === 'payment_received' && inRangeIso(b.date))
       .reduce((s, b) => s + b.paidAmount, 0);
 
-    const totalIncome = salesTotal + bakiCollected;
+    const makingCollected = makingOrders
+      .flatMap((m) => m.payments)
+      .filter((p) => inRangeIso(p.date))
+      .reduce((s, p) => s + p.amount, 0);
+
+    const totalIncome = salesTotal + bakiCollected + makingCollected;
 
     // Connected Factory & Operational Expense Categories
     const rawMaterialCost = rawMaterials
@@ -119,22 +208,30 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       .filter((v) => inRangeIso(v.date))
       .reduce((s, v) => s + v.paidAmount, 0);
 
+    const loadUnloadCost = loadUnloadLogs
+      .filter((l) => inRangeIso(l.date))
+      .reduce((s, l) => s + l.totalWage, 0);
+
     const expByCat = (cat: string) =>
       expenses
         .filter((e) => e.category === cat && inRangeIso(e.date))
         .reduce((s, e) => s + e.amount, 0);
 
-    const workshopExp = expByCat('ওয়ার্কশপ ও গোডাউন');
+    const diceMachineExp = expByCat('ডাইশ ও মেশিন');
+    const workshopExp = expByCat('ওয়ার্কশপ') + expByCat('ওয়ার্কশপ ও গোডাউন');
     const teaExp = expByCat('চা-নাস্তা আপ্যায়ন');
     const billsRentExp = expByCat('বিদ্যুৎ বিল') + expByCat('ঘর ভাড়া');
     const bankLoanPaid = expByCat('ব্যাংক লোন কিস্তি');
     const bossExp = expByCat('বসের খরচ');
-    const otherExp = expByCat('পরিবহন ও লেবার') + expByCat('অন্যান্য');
+    const otherExp =
+      expByCat('পরিবহন ও লেবার') + expByCat('লোড-আনলোড মজুরি') + expByCat('অন্যান্য');
 
     const totalExpense =
       rawMaterialCost +
       staffTotal +
       vanDriverWages +
+      loadUnloadCost +
+      diceMachineExp +
       workshopExp +
       teaExp +
       billsRentExp +
@@ -142,8 +239,23 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       bossExp +
       otherExp;
 
+    // Production & Return/Damage Summary
+    const prodInRange = productionLogs.filter((p) => inRangeIso(p.date));
+    const prodGood = prodInRange.reduce((s, p) => s + p.goodQty, 0);
+    const prodBad = prodInRange.reduce((s, p) => s + p.badQty, 0);
+    const prodNetGood = prodInRange.reduce((s, p) => s + p.netGoodQty, 0);
+
+    const returnsInRange = returnDamages.filter((r) => inRangeIso(r.date));
+    const returnMoneyLess = returnsInRange
+      .filter((r) => r.mode === 'money_less')
+      .reduce((s, r) => s + r.totalAmount, 0);
+    const returnReplaceQty = returnsInRange
+      .filter((r) => r.mode === 'replacement')
+      .reduce((s, r) => s + r.qty, 0);
+
     const netProfit = totalIncome - totalExpense;
-    const totalMarketBaki = customers.reduce((s, c) => s + c.bakiBalance, 0);
+    const totalMarketBaki =
+      customers.reduce((s, c) => s + c.bakiBalance, 0) + (settings.openingPreviousBaki || 0);
     const totalLoanRemaining = bankLoans.reduce(
       (s, l) => s + Math.max(0, l.totalLoanAmount - l.totalPaid),
       0
@@ -155,6 +267,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       salesTotal,
       salesPaid,
       bakiCollected,
+      makingCollected,
       totalIncome,
       rawMaterialCost,
       staffTiffin,
@@ -162,6 +275,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       staffAdvanceAndPay,
       staffTotal,
       vanDriverWages,
+      loadUnloadCost,
+      diceMachineExp,
       workshopExp,
       teaExp,
       billsRentExp,
@@ -169,6 +284,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       bossExp,
       otherExp,
       totalExpense,
+      prodGood,
+      prodBad,
+      prodNetGood,
+      returnMoneyLess,
+      returnReplaceQty,
       netProfit,
       totalMarketBaki,
       totalLoanRemaining,
@@ -178,10 +298,15 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     bankLoans,
     customers,
     expenses,
+    loadUnloadLogs,
+    makingOrders,
     orders,
     period,
+    productionLogs,
     rawMaterials,
     refDate,
+    returnDamages,
+    settings.openingPreviousBaki,
     staffLedger,
     vanLogs,
   ]);
@@ -232,11 +357,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       <div>
         <h1 className="text-xl font-bold text-slate-900">
           {canViewReports
-            ? 'বিস্তারিত আর্থিক রিপোর্ট, ক্রেতা CRM ও ব্যাকআপ'
+            ? 'বিস্তারিত আর্থিক রিপোর্ট, ক্রেতা CRM ও ডিলিট রিকভারি'
             : 'ক্রেতা ও ডিলার তালিকা (CRM)'}
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          দৈনিক, সাপ্তাহিক, মাসিক ও বাৎসরিক আয়-ব্যয়ের পূর্ণাঙ্গ হিসাব, পার্টি বাকি ও সাপ্লায়ার খাতা
+          দৈনিক, সাপ্তাহিক, মাসিক ও বাৎসরিক আয়-ব্যয়ের পূর্ণাঙ্গ হিসাব, প্রোডাকশন সামারি, ক্যাশ-ব্যাংক ব্যালেন্স ও অডিট রিকভারি
         </p>
       </div>
 
@@ -272,27 +397,27 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
         >
           ক্রেতা / পার্টি CRM
         </button>
+        {(isSuperAdmin || canRestore) && (
+          <button
+            type="button"
+            onClick={() => setSubTab('audit')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              subTab === 'audit' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            অডিট লগ ও ডিলিট রিকভারি ({deletedItems.length})
+          </button>
+        )}
         {isSuperAdmin && (
-          <>
-            <button
-              type="button"
-              onClick={() => setSubTab('audit')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                subTab === 'audit' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              অডিট লগ
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('backup')}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-                subTab === 'backup' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              CSV ও JSON ব্যাকআপ
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => setSubTab('backup')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              subTab === 'backup' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+            }`}
+          >
+            CSV ও JSON ব্যাকআপ
+          </button>
         )}
       </div>
 
@@ -338,18 +463,27 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                     [
                       ['Income', 'Sales Orders', reportData.salesTotal],
                       ['Income', 'Baki Collections', reportData.bakiCollected],
+                      ['Income', 'Making Order Payments', reportData.makingCollected],
                       ['Expense', 'Raw Materials & Powder', reportData.rawMaterialCost],
                       ['Expense', 'Staff Tiffin', reportData.staffTiffin],
                       ['Expense', 'Staff Overtime', reportData.staffOvertime],
                       ['Expense', 'Staff Advance & Salary Paid', reportData.staffAdvanceAndPay],
                       ['Expense', 'Van Driver Wages', reportData.vanDriverWages],
-                      ['Expense', 'Workshop & Godown', reportData.workshopExp],
+                      ['Expense', 'Load/Unload Wages', reportData.loadUnloadCost],
+                      ['Expense', 'Dice & Machine', reportData.diceMachineExp],
+                      ['Expense', 'Workshop', reportData.workshopExp],
                       ['Expense', 'Tea & Hospitality', reportData.teaExp],
                       ['Expense', 'Electricity & Rent', reportData.billsRentExp],
                       ['Expense', 'Bank Loan Installments', reportData.bankLoanPaid],
                       ['Expense', 'Boss Expenses', reportData.bossExp],
                       ['Expense', 'Other Expenses', reportData.otherExp],
-                      ['Summary', 'Net Balance', reportData.netProfit],
+                      ['Production', 'Good Pieces', reportData.prodGood],
+                      ['Production', 'Bad/Cut Pieces', reportData.prodBad],
+                      ['Production', 'Net Good Pieces', reportData.prodNetGood],
+                      ['Returns', 'Money Less Amount', reportData.returnMoneyLess],
+                      ['Balance', 'Cash in Hand', companyBalances.cashBalance],
+                      ['Balance', 'Bank/MFS Balance', companyBalances.bankBalance],
+                      ['Summary', 'Net Period Balance', reportData.netProfit],
                     ]
                   )
                 }
@@ -380,11 +514,12 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 />
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
-                    {settings.shopName} ({settings.shopNameBn}) — পূর্ণাঙ্গ আয়-ব্যয় বিবরণী
+                    {settings.shopName} ({settings.shopNameBn}) — পূর্ণাঙ্গ আয়-ব্যয় ও প্রোডাকশন বিবরণী
                   </h2>
                   <p className="text-xs text-slate-700 mt-0.5">
-                    ঠিকানা: {settings.chawkAddress} · মোবাইল:{' '}
-                    <span className="font-mono font-semibold">{settings.phone}</span>
+                    ঠিকানা: {settings.chawkAddress} · অফিস:{' '}
+                    <span className="font-mono font-semibold">{settings.phone}</span> · ম্যানেজার:{' '}
+                    <span className="font-mono font-semibold">{settings.managerPhone}</span>
                   </p>
                   <p className="text-xs text-slate-600 mt-0.5">সময়কাল: {reportData.periodLabel}</p>
                 </div>
@@ -412,7 +547,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-500">
-                  <span>অর্ডার হতে নগদ/বিকাশে জমা</span>
+                  <span>অর্ডার হতে নগদ/ব্যাংকে জমা</span>
                   <span className="font-mono tabular-nums">
                     ({formatBDT(reportData.salesPaid)})
                   </span>
@@ -423,9 +558,44 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                     +{formatBDT(reportData.bakiCollected)}
                   </span>
                 </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-700">মেকিং অর্ডার হতে জমা</span>
+                  <span className="font-mono font-bold tabular-nums text-emerald-800">
+                    +{formatBDT(reportData.makingCollected)}
+                  </span>
+                </div>
                 <div className="flex justify-between pt-2 border-t border-emerald-300 text-sm font-bold text-emerald-950">
                   <span>মোট আয় (Total Income)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.totalIncome)}</span>
+                </div>
+
+                {/* Production & Return Summary inside Left Column */}
+                <div className="pt-3 mt-3 border-t border-emerald-200 space-y-1.5">
+                  <h4 className="font-bold text-slate-800">প্রোডাকশন ও রিটার্ন সারসংক্ষেপ</h4>
+                  <div className="flex justify-between">
+                    <span>মোট ভালো মাল উৎপাদন</span>
+                    <span className="font-mono font-semibold text-emerald-800">
+                      {reportData.prodGood} পিস
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>কাটা / খারাপ মাল</span>
+                    <span className="font-mono font-semibold text-rose-700">
+                      {reportData.prodBad} পিস
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-semibold text-blue-950">
+                    <span>নিট ভালো মাল উৎপাদন</span>
+                    <span className="font-mono">{reportData.prodNetGood} পিস</span>
+                  </div>
+                  <div className="flex justify-between text-rose-700">
+                    <span>রিটার্ন / ড্যামেজ টাকা লেস</span>
+                    <span className="font-mono">{formatBDT(reportData.returnMoneyLess)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>রিটার্ন রিপ্লেসমেন্ট (পিস)</span>
+                    <span className="font-mono">{reportData.returnReplaceQty} পিস</span>
+                  </div>
                 </div>
               </div>
 
@@ -445,6 +615,14 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 <div className="flex justify-between">
                   <span>ভ্যানগাড়ির চালক মজুরি ({vanDrivers.length} জন)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.vanDriverWages)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>গাড়ি লোড-আনলোড মজুরি</span>
+                  <span className="font-mono tabular-nums">{formatBDT(reportData.loadUnloadCost)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>ডাইশ ও মেশিন খরচ</span>
+                  <span className="font-mono tabular-nums">{formatBDT(reportData.diceMachineExp)}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>ওয়ার্কশপ ও গোডাউন মেরামত</span>
@@ -479,23 +657,32 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
               </div>
             </div>
 
-            {/* Bottom Summary Strip */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+            {/* Bottom Summary Strip including Cash & Bank */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
               <div className="p-4 rounded-xl bg-blue-950 text-white">
-                <span className="text-xs text-blue-200 block">নিট ব্যালেন্স (আয় - ব্যয়)</span>
-                <span className="text-xl font-bold font-mono tabular-nums mt-1 block">
+                <span className="text-xs text-blue-200 block">সময়কাল নিট ব্যালেন্স</span>
+                <span className="text-lg font-bold font-mono tabular-nums mt-1 block">
                   {formatBDT(reportData.netProfit)}
+                </span>
+              </div>
+              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-xs text-emerald-800 block">বর্তমান ক্যাশ + ব্যাংক</span>
+                <span className="text-lg font-bold font-mono tabular-nums text-emerald-900 mt-1 block">
+                  {formatBDT(companyBalances.total)}
+                </span>
+                <span className="text-[10px] font-mono text-emerald-700 block">
+                  ক্যাশ {formatBDT(companyBalances.cashBalance)} · ব্যাংক {formatBDT(companyBalances.bankBalance)}
                 </span>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <span className="text-xs text-slate-500 block">মার্কেটে মোট বাকি পাওনা</span>
-                <span className="text-xl font-bold font-mono tabular-nums text-rose-700 mt-1 block">
+                <span className="text-lg font-bold font-mono tabular-nums text-rose-700 mt-1 block">
                   {formatBDT(reportData.totalMarketBaki)}
                 </span>
               </div>
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <span className="text-xs text-slate-500 block">মোট ব্যাংক লোন বকেয়া</span>
-                <span className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1 block">
+                <span className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1 block">
                   {formatBDT(reportData.totalLoanRemaining)}
                 </span>
               </div>
@@ -670,26 +857,86 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
         </div>
       )}
 
-      {isSuperAdmin && subTab === 'audit' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200">
-            <h2 className="text-sm font-bold text-slate-900">সিস্টেম অডিট লগ</h2>
-          </div>
-          <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
-            {auditLogs.map((log) => (
-              <div
-                key={log.id}
-                className="p-4 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <span className="font-semibold text-slate-900">{log.action}</span>
-                  <span className="text-slate-500 ml-2">{log.detail}</span>
-                </div>
-                <div className="text-slate-500 font-mono text-[11px]">
-                  {log.actorName} ({log.actorRole}) · {formatDateTime(log.createdAt)}
-                </div>
+      {(isSuperAdmin || canRestore) && subTab === 'audit' && (
+        <div className="space-y-6">
+          {restoreMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 font-semibold">
+              {restoreMsg}
+            </div>
+          )}
+
+          {/* Deleted Records Recovery Archive */}
+          <div className="bg-white border border-rose-200 rounded-xl overflow-hidden">
+            <div className="p-4 bg-rose-50/50 border-b border-rose-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  ডিলিট হওয়া ডাটা আর্কাইভ ও রিস্টোর ({deletedItems.length} টি)
+                </h2>
+                <p className="text-xs text-slate-600">
+                  কে কী ডিলিট করেছে তার রেকর্ড এবং শুধুমাত্র সুপার অ্যাডমিনের মাধ্যমে ১-ক্লিক রিস্টোর
+                </p>
               </div>
-            ))}
+            </div>
+            {deletedItems.length === 0 ? (
+              <p className="p-6 text-xs text-slate-500 text-center">
+                বর্তমানে ডিলিট হওয়া কোনো ডাটা আর্কাইভে নেই।
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                {deletedItems.map((del) => (
+                  <div
+                    key={del.id}
+                    className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-900 block">{del.label}</span>
+                      <span className="text-slate-600 block">{del.summary}</span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        ডিলিট করেছেন: {del.deletedBy} ({del.deletedRole}) ·{' '}
+                        {formatDateTime(del.deletedAt)}
+                      </span>
+                    </div>
+                    {canRestore && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ok = restoreDeletedRecord(del.id);
+                          if (ok) {
+                            setRestoreMsg(`"${del.label}" সফলভাবে রিস্টোর করা হয়েছে!`);
+                            setTimeout(() => setRestoreMsg(''), 3000);
+                          }
+                        }}
+                        className="h-9 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg inline-flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> রিস্টোর করুন
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200">
+              <h2 className="text-sm font-bold text-slate-900">সিস্টেম অডিট লগ</h2>
+            </div>
+            <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
+              {auditLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900">{log.action}</span>
+                    <span className="text-slate-500 ml-2">{log.detail}</span>
+                  </div>
+                  <div className="text-slate-500 font-mono text-[11px]">
+                    {log.actorName} ({log.actorRole}) · {formatDateTime(log.createdAt)}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -701,7 +948,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
               CSV এক্সপোর্ট এবং সম্পূর্ণ ERP ব্যাকআপ ও রিস্টোর
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              সমস্ত অর্ডার, স্টাফ, বাকি খাতা ও কারখানার হিসাব ডাউনলোড বা পুনরুদ্ধার করুন।
+              সমস্ত অর্ডার, স্টাফ, বাকি খাতা, প্রোডাকশন ও কারখানার হিসাব ডাউনলোড বা পুনরুদ্ধার করুন।
             </p>
           </div>
 
@@ -770,6 +1017,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   vanDrivers,
                   vanLogs,
                   bankLoans,
+                  loadUnloadLogs,
+                  productionLogs,
+                  returnDamages,
+                  makingOrders,
+                  deletedItems,
                   coupons,
                   reviews,
                   auditLogs,

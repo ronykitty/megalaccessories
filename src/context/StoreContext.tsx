@@ -7,10 +7,14 @@ import {
   INITIAL_COUPONS,
   INITIAL_CUSTOMERS,
   INITIAL_EXPENSES,
+  INITIAL_LOAD_UNLOAD,
+  INITIAL_MAKING_ORDERS,
   INITIAL_MOVEMENTS,
   INITIAL_ORDERS,
+  INITIAL_PRODUCTION_LOGS,
   INITIAL_PRODUCTS,
   INITIAL_RAW_MATERIALS,
+  INITIAL_RETURN_DAMAGES,
   INITIAL_REVIEWS,
   INITIAL_STAFF,
   INITIAL_STAFF_LEDGER,
@@ -25,8 +29,13 @@ import type {
   BankLoan,
   Coupon,
   Customer,
+  DeletedEntityType,
+  DeletedRecord,
   DeliveryZone,
   Expense,
+  LoadUnloadEntry,
+  MakingOrder,
+  MakingOrderPayment,
   Order,
   OrderItem,
   OrderPlatform,
@@ -34,13 +43,16 @@ import type {
   PaymentMethod,
   Product,
   ProductReview,
+  ProductionEntry,
   RawMaterialPurchase,
+  ReturnDamageEntry,
   StaffLedgerEntry,
   StaffLedgerType,
   StaffMember,
   StockMovement,
   StoreSettings,
   Supplier,
+  UserPermissions,
   UserRole,
   VanDeliveryLog,
   VanDriver,
@@ -56,9 +68,10 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   name: string;
+  permissions?: UserPermissions;
 }
 
-interface PersistedState {
+export interface PersistedState {
   products: Product[];
   orders: Order[];
   suppliers: Supplier[];
@@ -75,6 +88,11 @@ interface PersistedState {
   vanDrivers: VanDriver[];
   vanLogs: VanDeliveryLog[];
   bankLoans: BankLoan[];
+  loadUnloadLogs: LoadUnloadEntry[];
+  productionLogs: ProductionEntry[];
+  returnDamages: ReturnDamageEntry[];
+  makingOrders: MakingOrder[];
+  deletedItems: DeletedRecord[];
   settings: StoreSettings;
 }
 
@@ -94,6 +112,18 @@ function loadInitialState(): PersistedState {
         mergedSettings.bkashNumber = DEFAULT_SETTINGS.bkashNumber;
         mergedSettings.nagadNumber = DEFAULT_SETTINGS.nagadNumber;
         mergedSettings.rocketNumber = DEFAULT_SETTINGS.rocketNumber;
+      }
+      if (!mergedSettings.managerPhone) {
+        mergedSettings.managerPhone = DEFAULT_SETTINGS.managerPhone;
+      }
+      if (
+        mergedSettings.insideDhakaFee === 100 &&
+        mergedSettings.outsideDhakaFee === 200 &&
+        mergedSettings.transportBookingFee === 300
+      ) {
+        mergedSettings.insideDhakaFee = 0;
+        mergedSettings.outsideDhakaFee = 0;
+        mergedSettings.transportBookingFee = 0;
       }
       if (
         mergedSettings.chawkAddress.includes('চকবাজার প্লাস্টিক মার্কেট') ||
@@ -119,6 +149,11 @@ function loadInitialState(): PersistedState {
         vanDrivers: parsed.vanDrivers ?? INITIAL_VAN_DRIVERS,
         vanLogs: parsed.vanLogs ?? INITIAL_VAN_LOGS,
         bankLoans: parsed.bankLoans ?? INITIAL_BANK_LOANS,
+        loadUnloadLogs: parsed.loadUnloadLogs ?? INITIAL_LOAD_UNLOAD,
+        productionLogs: parsed.productionLogs ?? INITIAL_PRODUCTION_LOGS,
+        returnDamages: parsed.returnDamages ?? INITIAL_RETURN_DAMAGES,
+        makingOrders: parsed.makingOrders ?? INITIAL_MAKING_ORDERS,
+        deletedItems: parsed.deletedItems ?? [],
         settings: mergedSettings,
       };
     }
@@ -142,6 +177,11 @@ function loadInitialState(): PersistedState {
     vanDrivers: INITIAL_VAN_DRIVERS,
     vanLogs: INITIAL_VAN_LOGS,
     bankLoans: INITIAL_BANK_LOANS,
+    loadUnloadLogs: INITIAL_LOAD_UNLOAD,
+    productionLogs: INITIAL_PRODUCTION_LOGS,
+    returnDamages: INITIAL_RETURN_DAMAGES,
+    makingOrders: INITIAL_MAKING_ORDERS,
+    deletedItems: [],
     settings: DEFAULT_SETTINGS,
   };
 }
@@ -156,6 +196,8 @@ export interface PlaceOrderInput {
   paymentMethod: PaymentMethod;
   paymentStatus?: 'Paid' | 'Partial' | 'Due';
   paidAmount?: number;
+  bankName?: string;
+  senderNumber?: string;
   trxId?: string;
   couponCode?: string;
   deliveryFee: number;
@@ -219,6 +261,9 @@ interface StoreContextValue extends PersistedState {
     rate: number;
     paidAmount: number;
     paymentMethod: PaymentMethod;
+    bankName?: string;
+    senderNumber?: string;
+    trxId?: string;
     note: string;
     date: string;
   }) => void;
@@ -226,16 +271,55 @@ interface StoreContextValue extends PersistedState {
     customerId: string;
     amount: number;
     paymentMethod: PaymentMethod;
+    bankName?: string;
+    senderNumber?: string;
+    trxId?: string;
     note: string;
     date: string;
   }) => void;
 
-  // Raw Material, Van Drivers & Loans
-  addRawMaterialPurchase: (input: Omit<RawMaterialPurchase, 'id' | 'recordedBy'>) => void;
+  // Raw Material, Van Drivers & Bank Loans
+  addRawMaterialPurchase: (input: Omit<RawMaterialPurchase, 'id' | 'recordedBy' | 'createdAt'>) => void;
   addVanDriver: (driver: Omit<VanDriver, 'id'>) => void;
-  recordVanDelivery: (input: Omit<VanDeliveryLog, 'id' | 'recordedBy'>) => void;
+  updateVanDriver: (id: string, patch: Partial<VanDriver>) => void;
+  recordVanDelivery: (input: Omit<VanDeliveryLog, 'id' | 'recordedBy' | 'createdAt'>) => void;
   addBankLoan: (loan: Omit<BankLoan, 'id'>) => void;
   recordLoanPayment: (loanId: string, amount: number, date: string, note: string) => void;
+
+  // Load/Unload, Production, Return/Damage & Making Orders
+  addLoadUnloadEntry: (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
+  addProductionEntry: (input: Omit<ProductionEntry, 'id' | 'recordedBy' | 'createdAt' | 'netGoodQty'> & { syncToStock?: boolean }) => void;
+  addReturnDamageEntry: (input: Omit<ReturnDamageEntry, 'id' | 'recordedBy' | 'createdAt'>) => { ok: boolean; error?: string };
+  addMakingOrder: (input: {
+    companyName: string;
+    address: string;
+    phone: string;
+    productDescription: string;
+    qty: number;
+    rate: number;
+    initialPaidAmount: number;
+    paymentMethod: PaymentMethod;
+    bankName?: string;
+    senderNumber?: string;
+    trxId?: string;
+    date: string;
+    note?: string;
+  }) => void;
+  recordMakingPayment: (input: {
+    orderId: string;
+    amount: number;
+    paymentMethod: PaymentMethod;
+    bankName?: string;
+    senderNumber?: string;
+    trxId?: string;
+    date: string;
+    note?: string;
+  }) => void;
+  updateMakingOrderStatus: (orderId: string, status: MakingOrder['status']) => void;
+
+  // Archive Delete & Super Admin Restore
+  archiveAndDeleteRecord: (entityType: DeletedEntityType, id: string) => boolean;
+  restoreDeletedRecord: (deletedId: string) => boolean;
 
   addSupplier: (supplier: Omit<Supplier, 'id'>) => void;
   recordSupplierPayment: (supplierId: string, amount: number, note?: string) => void;
@@ -435,7 +519,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         paymentMethod: input.paymentMethod,
         paymentStatus,
         paidAmount,
-        trxId: input.trxId?.trim(),
+        bankName: input.bankName?.trim() || undefined,
+        senderNumber: input.senderNumber?.trim() || undefined,
+        trxId: input.trxId?.trim() || undefined,
         couponCode: input.couponCode?.trim(),
         subtotal,
         discountTotal: input.discountTotal,
@@ -545,6 +631,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             totalAmount: netTotal,
             paidAmount,
             paymentMethod: input.paymentMethod,
+            bankName: newOrder.bankName,
+            senderNumber: newOrder.senderNumber,
+            trxId: newOrder.trxId,
             note: `চালান ${orderCode} থেকে বাকি`,
             date: todayStr,
             recordedBy: input.createdBy,
@@ -715,13 +804,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (id: string) => {
       setState((prev) => {
         const target = prev.products.find((p) => p.id === id);
+        if (!target) return prev;
+        const snapshot: DeletedRecord = {
+          id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          entityType: 'product',
+          label: `${target.sku} — ${target.name}`,
+          summary: `স্টক: ${target.stockQty} পিস · মূল্য ৳${target.retailPrice}`,
+          data: target as unknown as Record<string, unknown>,
+          deletedBy: authUser?.name ?? 'Manager',
+          deletedRole: authUser?.role ?? 'manager',
+          deletedAt: new Date().toISOString(),
+        };
         return {
           ...prev,
           products: prev.products.filter((p) => p.id !== id),
+          deletedItems: [snapshot, ...prev.deletedItems],
           auditLogs: appendAudit(
             prev.auditLogs,
-            'প্রোডাক্ট ডিলিট',
-            `ডিলিট: ${target?.sku ?? id} — ${target?.name ?? ''}`
+            'প্রোডাক্ট ডিলিট (রিস্টোরযোগ্য)',
+            `ডিলিট: ${target.sku} — ${target.name}`
           ),
         };
       });
@@ -928,6 +1029,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       rate: number;
       paidAmount: number;
       paymentMethod: PaymentMethod;
+      bankName?: string;
+      senderNumber?: string;
+      trxId?: string;
       note: string;
       date: string;
     }) => {
@@ -980,6 +1084,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           totalAmount,
           paidAmount: input.paidAmount,
           paymentMethod: input.paymentMethod,
+          bankName: input.bankName?.trim() || undefined,
+          senderNumber: input.senderNumber?.trim() || undefined,
+          trxId: input.trxId?.trim() || undefined,
           note: input.note.trim(),
           date: input.date,
           recordedBy: authUser?.name ?? 'Manager',
@@ -1006,6 +1113,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       customerId: string;
       amount: number;
       paymentMethod: PaymentMethod;
+      bankName?: string;
+      senderNumber?: string;
+      trxId?: string;
       note: string;
       date: string;
     }) => {
@@ -1020,12 +1130,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           customerName: cust.name,
           customerPhone: cust.phone,
           type: 'payment_received',
-          description: `বাকি আদায় (${input.paymentMethod})`,
+          description: `বাকি আদায় (${input.paymentMethod}${input.bankName ? ` · ${input.bankName}` : ''})`,
           qty: 1,
           rate: input.amount,
           totalAmount: 0,
           paidAmount: input.amount,
           paymentMethod: input.paymentMethod,
+          bankName: input.bankName?.trim() || undefined,
+          senderNumber: input.senderNumber?.trim() || undefined,
+          trxId: input.trxId?.trim() || undefined,
           note: input.note.trim() || `${input.paymentMethod} মাধ্যমে জমা`,
           date: input.date,
           recordedBy: authUser?.name ?? 'Manager',
@@ -1052,11 +1165,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Raw Material, Van Drivers & Bank Loans
   const addRawMaterialPurchase = useCallback(
-    (input: Omit<RawMaterialPurchase, 'id' | 'recordedBy'>) => {
+    (input: Omit<RawMaterialPurchase, 'id' | 'recordedBy' | 'createdAt'>) => {
       const entry: RawMaterialPurchase = {
         ...input,
         id: `rm-${Date.now()}`,
         recordedBy: authUser?.name ?? 'Manager',
+        createdAt: new Date().toISOString(),
       };
       setState((prev) => ({
         ...prev,
@@ -1064,7 +1178,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs: appendAudit(
           prev.auditLogs,
           'কাঁচামাল/পাউডার ক্রয়',
-          `${entry.materialName} (${entry.qtyKg} কেজি) = ৳${entry.totalCost}`
+          `${entry.materialName} (${entry.qtyKg} কেজি) = ৳${entry.totalCost}, জমা ৳${entry.paidAmount}`
         ),
       }));
     },
@@ -1083,22 +1197,569 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
+  const updateVanDriver = useCallback(
+    (id: string, patch: Partial<VanDriver>) => {
+      setState((prev) => ({
+        ...prev,
+        vanDrivers: prev.vanDrivers.map((d) => (d.id === id ? { ...d, ...patch } : d)),
+      }));
+    },
+    []
+  );
+
   const recordVanDelivery = useCallback(
-    (input: Omit<VanDeliveryLog, 'id' | 'recordedBy'>) => {
+    (input: Omit<VanDeliveryLog, 'id' | 'recordedBy' | 'createdAt'>) => {
       const entry: VanDeliveryLog = {
         ...input,
         id: `vlog-${Date.now()}`,
         recordedBy: authUser?.name ?? 'Manager',
+        createdAt: new Date().toISOString(),
       };
       setState((prev) => ({
         ...prev,
         vanLogs: [entry, ...prev.vanLogs],
         auditLogs: appendAudit(
           prev.auditLogs,
-          'ভ্যানগাড়ি ডেলিভারি হিসাব',
-          `${entry.driverName}: ${entry.piecesDelivered} পিস = ৳${entry.totalWage}`
+          entry.entryType === 'advance'
+            ? 'ভ্যান চালক অগ্রিম'
+            : entry.entryType === 'weekly_clear'
+            ? 'ভ্যান চালক সাপ্তাহিক বিল ক্লিয়ার'
+            : 'ভ্যানগাড়ি ডেলিভারি হিসাব',
+          `${entry.driverName}: ${entry.piecesDelivered} পিস · বিল ৳${entry.totalWage} · পরিশোধ ৳${entry.paidAmount}`
         ),
       }));
+    },
+    [authUser]
+  );
+
+  // Load/Unload Labor Entry (evenly credits selected staff ledger)
+  const addLoadUnloadEntry = useCallback(
+    (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => {
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      const entry: LoadUnloadEntry = {
+        ...input,
+        id: `lu-${Date.now()}`,
+        recordedBy: actor,
+        createdAt: nowIso,
+      };
+      setState((prev) => {
+        const count = input.staffIds.length;
+        const perStaff = count > 0 ? Math.round(input.totalWage / count) : 0;
+        const staffLedgers: StaffLedgerEntry[] =
+          count > 0 && perStaff > 0
+            ? input.staffIds
+                .map((sid) => {
+                  const st = prev.staffMembers.find((s) => s.id === sid);
+                  if (!st) return null;
+                  return {
+                    id: `sl-lu-${Date.now()}-${sid}`,
+                    staffId: st.id,
+                    staffName: st.name,
+                    type: 'load_unload' as StaffLedgerType,
+                    units: input.qty,
+                    amount: perStaff,
+                    date: input.date,
+                    note: `${input.mode === 'load' ? 'গাড়ি লোড' : 'গাড়ি আনলোড'}: ${input.partyName} (${input.materialType} × ${input.qty})`,
+                    recordedBy: actor,
+                    createdAt: nowIso,
+                  };
+                })
+                .filter((x): x is StaffLedgerEntry => Boolean(x))
+            : [];
+
+        return {
+          ...prev,
+          loadUnloadLogs: [entry, ...prev.loadUnloadLogs],
+          staffLedger: [...staffLedgers, ...prev.staffLedger],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            input.mode === 'load' ? 'গাড়ি লোড হিসাব' : 'গাড়ি আনলোড হিসাব',
+            `${input.partyName} · ${input.materialType} × ${input.qty} = ৳${input.totalWage} (${count} জন স্টাফ)`
+          ),
+        };
+      });
+    },
+    [authUser]
+  );
+
+  // Daily Machine Production Entry
+  const addProductionEntry = useCallback(
+    (
+      input: Omit<ProductionEntry, 'id' | 'recordedBy' | 'createdAt' | 'netGoodQty'> & {
+        syncToStock?: boolean;
+      }
+    ) => {
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      const netGoodQty = Math.max(0, input.goodQty - input.badQty);
+      const { syncToStock, ...rest } = input;
+      const entry: ProductionEntry = {
+        ...rest,
+        netGoodQty,
+        syncedToStock: Boolean(syncToStock && input.linkedProductId && netGoodQty > 0),
+        id: `prd-${Date.now()}`,
+        recordedBy: actor,
+        createdAt: nowIso,
+      };
+      setState((prev) => {
+        let nextProducts = prev.products;
+        let nextMovements = prev.movements;
+        if (syncToStock && input.linkedProductId && netGoodQty > 0) {
+          const prod = prev.products.find((p) => p.id === input.linkedProductId);
+          if (prod) {
+            nextProducts = prev.products.map((p) =>
+              p.id === prod.id ? { ...p, stockQty: p.stockQty + netGoodQty } : p
+            );
+            nextMovements = [
+              {
+                id: `mov-prd-${Date.now()}`,
+                productId: prod.id,
+                productName: prod.name,
+                sku: prod.sku,
+                type: 'in',
+                qtyDelta: netGoodQty,
+                unitCost: prod.purchaseCost,
+                note: `প্রোডাকশন (${input.machineName} · ${input.shift === 'day' ? 'দিন' : 'রাত'})`,
+                performedBy: actor,
+                createdAt: nowIso,
+              },
+              ...prev.movements,
+            ];
+          }
+        }
+        return {
+          ...prev,
+          products: nextProducts,
+          movements: nextMovements,
+          productionLogs: [entry, ...prev.productionLogs],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'দৈনিক প্রোডাকশন এন্ট্রি',
+            `${input.machineName} (${input.shift === 'day' ? 'দিন' : 'রাত'}) · ${input.dieName}: ভালো ${input.goodQty}, কাটা ${input.badQty}, নিট ${netGoodQty}`
+          ),
+        };
+      });
+    },
+    [authUser]
+  );
+
+  // Return Casing / Damage / Money Less Entry
+  const addReturnDamageEntry = useCallback(
+    (input: Omit<ReturnDamageEntry, 'id' | 'recordedBy' | 'createdAt'>): { ok: boolean; error?: string } => {
+      if (input.mode === 'replacement' && input.productId) {
+        const prod = state.products.find((p) => p.id === input.productId);
+        if (!prod || prod.stockQty < input.qty) {
+          return {
+            ok: false,
+            error: `রিপ্লেসমেন্টের জন্য পর্যাপ্ত ভালো স্টক নেই (বর্তমান: ${prod?.stockQty ?? 0})।`,
+          };
+        }
+      }
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      const entry: ReturnDamageEntry = {
+        ...input,
+        id: `rd-${Date.now()}`,
+        recordedBy: actor,
+        createdAt: nowIso,
+      };
+      setState((prev) => {
+        let nextCustomers = prev.customers;
+        let nextBaki = prev.bakiTransactions;
+        let nextProducts = prev.products;
+        let nextMovements = prev.movements;
+
+        if (input.mode === 'money_less' && input.totalAmount > 0) {
+          const cleanPhone = input.partyPhone.replace(/\s+/g, '');
+          const matched = prev.customers.find(
+            (c) => (input.customerId && c.id === input.customerId) || c.phone.replace(/\s+/g, '') === cleanPhone
+          );
+          if (matched) {
+            nextCustomers = prev.customers.map((c) =>
+              c.id === matched.id
+                ? { ...c, bakiBalance: Math.max(0, c.bakiBalance - input.totalAmount) }
+                : c
+            );
+            nextBaki = [
+              {
+                id: `bk-less-${Date.now()}`,
+                customerId: matched.id,
+                customerName: matched.name,
+                customerPhone: matched.phone,
+                type: 'payment_received',
+                description: `রিটার্ন/ড্যামেজ টাকা লেস (${input.productDescription} × ${input.qty})`,
+                qty: input.qty,
+                rate: input.rate,
+                totalAmount: 0,
+                paidAmount: input.totalAmount,
+                paymentMethod: 'Cash',
+                note: input.orderCode ? `চালান ${input.orderCode} থেকে লেস` : input.note || 'ড্যামেজ লেস',
+                date: input.date,
+                recordedBy: actor,
+                createdAt: nowIso,
+              },
+              ...prev.bakiTransactions,
+            ];
+          }
+        } else if (input.mode === 'replacement' && input.productId && input.qty > 0) {
+          const prod = prev.products.find((p) => p.id === input.productId);
+          if (prod) {
+            nextProducts = prev.products.map((p) =>
+              p.id === prod.id ? { ...p, stockQty: Math.max(0, p.stockQty - input.qty) } : p
+            );
+            nextMovements = [
+              {
+                id: `mov-rep-${Date.now()}`,
+                productId: prod.id,
+                productName: prod.name,
+                sku: prod.sku,
+                type: 'damage',
+                qtyDelta: -input.qty,
+                unitCost: prod.purchaseCost,
+                note: `রিটার্ন রিপ্লেসমেন্ট (${input.partyName})`,
+                performedBy: actor,
+                createdAt: nowIso,
+              },
+              ...prev.movements,
+            ];
+          }
+        }
+
+        return {
+          ...prev,
+          customers: nextCustomers,
+          bakiTransactions: nextBaki,
+          products: nextProducts,
+          movements: nextMovements,
+          returnDamages: [entry, ...prev.returnDamages],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            input.mode === 'money_less' ? 'রিটার্ন/ড্যামেজ টাকা লেস' : 'রিটার্ন রিপ্লেসমেন্ট',
+            `${input.partyName} · ${input.productDescription} (${input.qty} পিস, ৳${input.totalAmount})`
+          ),
+        };
+      });
+      return { ok: true };
+    },
+    [authUser, state.products]
+  );
+
+  // Making Orders
+  const addMakingOrder = useCallback(
+    (input: {
+      companyName: string;
+      address: string;
+      phone: string;
+      productDescription: string;
+      qty: number;
+      rate: number;
+      initialPaidAmount: number;
+      paymentMethod: PaymentMethod;
+      bankName?: string;
+      senderNumber?: string;
+      trxId?: string;
+      date: string;
+      note?: string;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      const totalAmount = Math.round(input.qty * input.rate);
+      const paidAmount = Math.max(0, Math.min(totalAmount, input.initialPaidAmount));
+      const dueAmount = Math.max(0, totalAmount - paidAmount);
+      const payments: MakingOrderPayment[] =
+        paidAmount > 0
+          ? [
+              {
+                id: `mkp-${Date.now()}`,
+                amount: paidAmount,
+                paymentMethod: input.paymentMethod,
+                bankName: input.bankName,
+                senderNumber: input.senderNumber,
+                trxId: input.trxId,
+                date: input.date,
+                note: 'প্রাথমিক অ্যাডভান্স পেমেন্ট',
+                recordedBy: actor,
+              },
+            ]
+          : [];
+      const order: MakingOrder = {
+        id: `mk-${Date.now()}`,
+        companyName: input.companyName.trim(),
+        address: input.address.trim(),
+        phone: input.phone.trim(),
+        productDescription: input.productDescription.trim(),
+        qty: input.qty,
+        rate: input.rate,
+        totalAmount,
+        paidAmount,
+        dueAmount,
+        status: 'Pending',
+        payments,
+        date: input.date,
+        note: input.note?.trim(),
+        recordedBy: actor,
+        createdAt: nowIso,
+      };
+      setState((prev) => ({
+        ...prev,
+        makingOrders: [order, ...prev.makingOrders],
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          'নতুন মেকিং অর্ডার',
+          `${order.companyName} · ${order.productDescription} (মোট ৳${totalAmount}, জমা ৳${paidAmount})`
+        ),
+      }));
+    },
+    [authUser]
+  );
+
+  const recordMakingPayment = useCallback(
+    (input: {
+      orderId: string;
+      amount: number;
+      paymentMethod: PaymentMethod;
+      bankName?: string;
+      senderNumber?: string;
+      trxId?: string;
+      date: string;
+      note?: string;
+    }) => {
+      if (input.amount <= 0) return;
+      const actor = authUser?.name ?? 'Manager';
+      setState((prev) => {
+        const target = prev.makingOrders.find((m) => m.id === input.orderId);
+        if (!target) return prev;
+        const payment: MakingOrderPayment = {
+          id: `mkp-${Date.now()}`,
+          amount: input.amount,
+          paymentMethod: input.paymentMethod,
+          bankName: input.bankName,
+          senderNumber: input.senderNumber,
+          trxId: input.trxId,
+          date: input.date,
+          note: input.note,
+          recordedBy: actor,
+        };
+        const nextPaid = target.paidAmount + input.amount;
+        const nextDue = Math.max(0, target.totalAmount - nextPaid);
+        return {
+          ...prev,
+          makingOrders: prev.makingOrders.map((m) =>
+            m.id === input.orderId
+              ? {
+                  ...m,
+                  paidAmount: nextPaid,
+                  dueAmount: nextDue,
+                  payments: [...m.payments, payment],
+                }
+              : m
+          ),
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'মেকিং অর্ডার পেমেন্ট জমা',
+            `${target.companyName}: ৳${input.amount} (${input.paymentMethod})`
+          ),
+        };
+      });
+    },
+    [authUser]
+  );
+
+  const updateMakingOrderStatus = useCallback(
+    (orderId: string, status: MakingOrder['status']) => {
+      setState((prev) => ({
+        ...prev,
+        makingOrders: prev.makingOrders.map((m) => (m.id === orderId ? { ...m, status } : m)),
+      }));
+    },
+    []
+  );
+
+  // Archive Delete & Super Admin Restore
+  const archiveAndDeleteRecord = useCallback(
+    (entityType: DeletedEntityType, id: string): boolean => {
+      let deleted = false;
+      const actor = authUser?.name ?? 'Manager';
+      const role: UserRole = authUser?.role ?? 'manager';
+      const nowIso = new Date().toISOString();
+
+      setState((prev) => {
+        let label = id;
+        let summary = '';
+        let snapshotData: Record<string, unknown> | null = null;
+        const patch: Partial<PersistedState> = {};
+
+        if (entityType === 'order') {
+          const item = prev.orders.find((o) => o.id === id);
+          if (item) {
+            label = `অর্ডার ${item.orderCode}`;
+            summary = `${item.customerName} · মোট ৳${item.netTotal}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.orders = prev.orders.filter((o) => o.id !== id);
+          }
+        } else if (entityType === 'expense') {
+          const item = prev.expenses.find((e) => e.id === id);
+          if (item) {
+            label = `ব্যয়: ${item.title}`;
+            summary = `${item.category} · ৳${item.amount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.expenses = prev.expenses.filter((e) => e.id !== id);
+          }
+        } else if (entityType === 'raw_material') {
+          const item = prev.rawMaterials.find((r) => r.id === id);
+          if (item) {
+            label = `কাঁচামাল: ${item.materialName}`;
+            summary = `${item.supplierName} · ৳${item.totalCost}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.rawMaterials = prev.rawMaterials.filter((r) => r.id !== id);
+          }
+        } else if (entityType === 'van_log') {
+          const item = prev.vanLogs.find((v) => v.id === id);
+          if (item) {
+            label = `ভ্যান হিসাব: ${item.driverName}`;
+            summary = `${item.piecesDelivered} পিস · ৳${item.totalWage}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.vanLogs = prev.vanLogs.filter((v) => v.id !== id);
+          }
+        } else if (entityType === 'load_unload') {
+          const item = prev.loadUnloadLogs.find((l) => l.id === id);
+          if (item) {
+            label = `লোড/আনলোড: ${item.partyName}`;
+            summary = `${item.materialType} × ${item.qty} · ৳${item.totalWage}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.loadUnloadLogs = prev.loadUnloadLogs.filter((l) => l.id !== id);
+          }
+        } else if (entityType === 'production') {
+          const item = prev.productionLogs.find((p) => p.id === id);
+          if (item) {
+            label = `প্রোডাকশন: ${item.machineName}`;
+            summary = `${item.dieName} · নিট ${item.netGoodQty} পিস`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.productionLogs = prev.productionLogs.filter((p) => p.id !== id);
+          }
+        } else if (entityType === 'return_damage') {
+          const item = prev.returnDamages.find((r) => r.id === id);
+          if (item) {
+            label = `রিটার্ন/ড্যামেজ: ${item.partyName}`;
+            summary = `${item.productDescription} · ৳${item.totalAmount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.returnDamages = prev.returnDamages.filter((r) => r.id !== id);
+          }
+        } else if (entityType === 'making_order') {
+          const item = prev.makingOrders.find((m) => m.id === id);
+          if (item) {
+            label = `মেকিং অর্ডার: ${item.companyName}`;
+            summary = `${item.productDescription} · ৳${item.totalAmount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.makingOrders = prev.makingOrders.filter((m) => m.id !== id);
+          }
+        } else if (entityType === 'product') {
+          const item = prev.products.find((p) => p.id === id);
+          if (item) {
+            label = `প্রোডাক্ট: ${item.name}`;
+            summary = `${item.sku} · ৳${item.retailPrice}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.products = prev.products.filter((p) => p.id !== id);
+          }
+        } else if (entityType === 'baki_txn') {
+          const item = prev.bakiTransactions.find((b) => b.id === id);
+          if (item) {
+            label = `বাকি খাতা: ${item.customerName}`;
+            summary = `${item.description} · মোট ৳${item.totalAmount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.bakiTransactions = prev.bakiTransactions.filter((b) => b.id !== id);
+          }
+        }
+
+        if (!snapshotData) return prev;
+        deleted = true;
+        const record: DeletedRecord = {
+          id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          entityType,
+          label,
+          summary,
+          data: snapshotData,
+          deletedBy: actor,
+          deletedRole: role,
+          deletedAt: nowIso,
+        };
+        return {
+          ...prev,
+          ...patch,
+          deletedItems: [record, ...prev.deletedItems],
+          auditLogs: appendAudit(prev.auditLogs, 'ডাটা ডিলিট (রিস্টোরযোগ্য)', `${label} (${summary})`),
+        };
+      });
+
+      return deleted;
+    },
+    [authUser]
+  );
+
+  const restoreDeletedRecord = useCallback(
+    (deletedId: string): boolean => {
+      if (authUser?.role !== 'super_admin' && !authUser?.permissions?.canRestoreDeleted) {
+        return false;
+      }
+      let restored = false;
+      setState((prev) => {
+        const target = prev.deletedItems.find((d) => d.id === deletedId);
+        if (!target) return prev;
+        restored = true;
+        const data = target.data;
+        const patch: Partial<PersistedState> = {};
+
+        if (target.entityType === 'order') {
+          const obj = data as unknown as Order;
+          if (!prev.orders.some((o) => o.id === obj.id)) patch.orders = [obj, ...prev.orders];
+        } else if (target.entityType === 'expense') {
+          const obj = data as unknown as Expense;
+          if (!prev.expenses.some((e) => e.id === obj.id)) patch.expenses = [obj, ...prev.expenses];
+        } else if (target.entityType === 'raw_material') {
+          const obj = data as unknown as RawMaterialPurchase;
+          if (!prev.rawMaterials.some((r) => r.id === obj.id))
+            patch.rawMaterials = [obj, ...prev.rawMaterials];
+        } else if (target.entityType === 'van_log') {
+          const obj = data as unknown as VanDeliveryLog;
+          if (!prev.vanLogs.some((v) => v.id === obj.id)) patch.vanLogs = [obj, ...prev.vanLogs];
+        } else if (target.entityType === 'load_unload') {
+          const obj = data as unknown as LoadUnloadEntry;
+          if (!prev.loadUnloadLogs.some((l) => l.id === obj.id))
+            patch.loadUnloadLogs = [obj, ...prev.loadUnloadLogs];
+        } else if (target.entityType === 'production') {
+          const obj = data as unknown as ProductionEntry;
+          if (!prev.productionLogs.some((p) => p.id === obj.id))
+            patch.productionLogs = [obj, ...prev.productionLogs];
+        } else if (target.entityType === 'return_damage') {
+          const obj = data as unknown as ReturnDamageEntry;
+          if (!prev.returnDamages.some((r) => r.id === obj.id))
+            patch.returnDamages = [obj, ...prev.returnDamages];
+        } else if (target.entityType === 'making_order') {
+          const obj = data as unknown as MakingOrder;
+          if (!prev.makingOrders.some((m) => m.id === obj.id))
+            patch.makingOrders = [obj, ...prev.makingOrders];
+        } else if (target.entityType === 'product') {
+          const obj = data as unknown as Product;
+          if (!prev.products.some((p) => p.id === obj.id)) patch.products = [obj, ...prev.products];
+        } else if (target.entityType === 'baki_txn') {
+          const obj = data as unknown as BakiTransaction;
+          if (!prev.bakiTransactions.some((b) => b.id === obj.id))
+            patch.bakiTransactions = [obj, ...prev.bakiTransactions];
+        }
+
+        return {
+          ...prev,
+          ...patch,
+          deletedItems: prev.deletedItems.filter((d) => d.id !== deletedId),
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'ডিলিট রিকভারি (রিস্টোর)',
+            `সুপার এডমিন রিস্টোর করেছেন: ${target.label}`
+          ),
+        };
+      });
+      return restored;
     },
     [authUser]
   );
@@ -1189,6 +1850,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const created: Expense = {
         ...expense,
         id: `exp-${Date.now()}`,
+        createdAt: expense.createdAt ?? new Date().toISOString(),
         recordedBy: authUser?.name ?? 'Manager',
       };
       setState((prev) => ({
@@ -1197,7 +1859,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditLogs: appendAudit(
           prev.auditLogs,
           'ব্যয় এন্ট্রি',
-          `${created.category}: ${created.title} (৳${created.amount})`
+          `${created.category}${created.subType ? ` (${created.subType})` : ''}: ${created.title} (৳${created.amount})`
         ),
       }));
     },
@@ -1273,6 +1935,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setState((prev) => ({
       ...prev,
       ...json,
+      loadUnloadLogs: json.loadUnloadLogs ?? prev.loadUnloadLogs,
+      productionLogs: json.productionLogs ?? prev.productionLogs,
+      returnDamages: json.returnDamages ?? prev.returnDamages,
+      makingOrders: json.makingOrders ?? prev.makingOrders,
+      deletedItems: json.deletedItems ?? prev.deletedItems,
       settings: { ...DEFAULT_SETTINGS, ...(json.settings ?? {}) },
     }));
     return true;
@@ -1290,6 +1957,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       staffLedger: [],
       rawMaterials: [],
       vanLogs: [],
+      loadUnloadLogs: [],
+      productionLogs: [],
+      returnDamages: [],
+      makingOrders: [],
+      deletedItems: [],
       reviews: [],
       auditLogs: [
         {
@@ -1322,6 +1994,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       vanDrivers: INITIAL_VAN_DRIVERS,
       vanLogs: INITIAL_VAN_LOGS,
       bankLoans: INITIAL_BANK_LOANS,
+      loadUnloadLogs: INITIAL_LOAD_UNLOAD,
+      productionLogs: INITIAL_PRODUCTION_LOGS,
+      returnDamages: INITIAL_RETURN_DAMAGES,
+      makingOrders: INITIAL_MAKING_ORDERS,
+      deletedItems: [],
       settings: DEFAULT_SETTINGS,
     });
   }, []);
@@ -1393,9 +2070,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordBakiPayment,
         addRawMaterialPurchase,
         addVanDriver,
+        updateVanDriver,
         recordVanDelivery,
         addBankLoan,
         recordLoanPayment,
+        addLoadUnloadEntry,
+        addProductionEntry,
+        addReturnDamageEntry,
+        addMakingOrder,
+        recordMakingPayment,
+        updateMakingOrderStatus,
+        archiveAndDeleteRecord,
+        restoreDeletedRecord,
         addSupplier,
         recordSupplierPayment,
         addExpense,

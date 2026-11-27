@@ -63,6 +63,11 @@ const REQUIRED_TABLES = [
   'reviews',
   'audit_logs',
   'app_settings',
+  'load_unload_logs',
+  'production_logs',
+  'return_damages',
+  'making_orders',
+  'deleted_records',
 ];
 
 export async function runSupabaseDiagnostics(

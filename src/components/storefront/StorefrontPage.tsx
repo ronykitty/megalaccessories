@@ -507,11 +507,12 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
                 বড় লটের অর্ডার, কাস্টম মোল্ড বা ডিলার রেটের জন্য আমাদের ফ্যাক্টরি ডেস্কে সরাসরি যোগাযোগ করুন।
               </p>
               <div className="text-sm space-y-1.5 font-mono text-slate-800">
-                <div>ফোন: {settings.phone}</div>
+                <div>অর্ডার ও ম্যানেজার ডেস্ক: {settings.managerPhone}</div>
+                <div>অফিস / মালিক: {settings.phone}</div>
                 <div>bKash / Nagad: {settings.bkashNumber}</div>
               </div>
               <a
-                href={`https://wa.me/${settings.whatsapp}?text=${encodeURIComponent(
+                href={`https://wa.me/88${settings.managerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
                   'আসসালামু আলাইকুম মেগাল এক্সেসরিজ, আমি ক্যাসিং ও অটো পার্টসের পাইকারি রেট জানতে চাই।'
                 )}`}
                 target="_blank"
@@ -582,21 +583,32 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
               <p className="text-xs text-slate-600 mt-2.5 leading-relaxed">
                 ঠিকানা: {settings.chawkAddress}
                 <br />
-                মোবাইল: <span className="font-mono text-slate-900">{settings.phone}</span>
+                ম্যানেজার: <span className="font-mono text-slate-900">{settings.managerPhone}</span> · অফিস:{' '}
+                <span className="font-mono text-slate-900">{settings.phone}</span>
               </p>
             </div>
 
             <div className="text-xs text-slate-600 space-y-2">
               <p className="font-semibold text-slate-900 text-sm">হটলাইন ও ডেলিভারি</p>
               <p>
-                অর্ডার হেল্পলাইন: <span className="font-mono text-slate-900">{settings.phone}</span>
+                অর্ডার হেল্পলাইন (ম্যানেজার):{' '}
+                <span className="font-mono text-slate-900 font-semibold">
+                  {settings.managerPhone}
+                </span>
               </p>
               <p>
-                ঢাকার ভেতরে: <span className="font-mono">{formatBDT(settings.insideDhakaFee)}</span>
+                ঢাকার ভেতরে:{' '}
+                <span className="font-mono">
+                  {settings.insideDhakaFee > 0 ? formatBDT(settings.insideDhakaFee) : 'অর্ডার অনুযায়ী'}
+                </span>
               </p>
               <p>
                 সারাদেশে ট্রান্সপোর্ট:{' '}
-                <span className="font-mono">{formatBDT(settings.transportBookingFee)}</span>
+                <span className="font-mono">
+                  {settings.transportBookingFee > 0
+                    ? formatBDT(settings.transportBookingFee)
+                    : 'অর্ডার অনুযায়ী'}
+                </span>
               </p>
             </div>
 

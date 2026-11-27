@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, Plus, Search, Wallet } from 'lucide-react';
+import { BookOpen, CheckCircle2, Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { BD_BANKS } from '../../data/seedData';
 import type { PaymentMethod } from '../../types';
 import { formatBDT } from '../../utils/format';
 
@@ -14,20 +15,35 @@ const PAYMENT_CHANNELS: PaymentMethod[] = [
 ];
 
 export const BakiKhataTab: React.FC = () => {
-  const { customers, bakiTransactions, addBakiEntry, recordBakiPayment } = useStore();
+  const {
+    customers,
+    bakiTransactions,
+    authUser,
+    addBakiEntry,
+    recordBakiPayment,
+    archiveAndDeleteRecord,
+  } = useStore();
+
+  const canDelete =
+    authUser?.role === 'super_admin' ||
+    authUser?.role === 'manager' ||
+    Boolean(authUser?.permissions?.canDelete);
 
   const [search, setSearch] = useState('');
   const [selectedCustId, setSelectedCustId] = useState<string>(customers[0]?.id ?? '');
 
-  // New Baki Entry Form
+  // New Baki Entry Form (string-backed numeric inputs for effortless editing)
   const [custPhone, setCustPhone] = useState('');
   const [custName, setCustName] = useState('');
   const [custAddr, setCustAddr] = useState('');
   const [desc, setDesc] = useState('');
-  const [qty, setQty] = useState<number>(1);
-  const [rate, setRate] = useState<number>(90);
-  const [paid, setPaid] = useState<number>(0);
+  const [qtyInput, setQtyInput] = useState<string>('');
+  const [rateInput, setRateInput] = useState<string>('90');
+  const [paidInput, setPaidInput] = useState<string>('');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
+  const [bankName, setBankName] = useState(BD_BANKS[0]);
+  const [senderNumber, setSenderNumber] = useState('');
+  const [trxId, setTrxId] = useState('');
   const [note, setNote] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [feedback, setFeedback] = useState('');
@@ -35,8 +51,12 @@ export const BakiKhataTab: React.FC = () => {
   // Collect Baki Form
   const [collectAmount, setCollectAmount] = useState('');
   const [collectMethod, setCollectMethod] = useState<PaymentMethod>('Cash');
+  const [collectBankName, setCollectBankName] = useState(BD_BANKS[0]);
+  const [collectSenderNumber, setCollectSenderNumber] = useState('');
+  const [collectTrxId, setCollectTrxId] = useState('');
   const [collectNote, setCollectNote] = useState('');
   const [collectDate, setCollectDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const totalMarketBaki = useMemo(
     () => customers.reduce((s, c) => s + c.bakiBalance, 0),
@@ -79,24 +99,42 @@ export const BakiKhataTab: React.FC = () => {
     }
   };
 
+  const qtyNum = Math.max(0, Number(qtyInput) || 0);
+  const rateNum = Math.max(0, Number(rateInput) || 0);
+  const paidNum = Math.max(0, Number(paidInput) || 0);
+  const computedTotal = Math.round(qtyNum * rateNum);
+  const computedDue = Math.max(0, computedTotal - paidNum);
+
+  const isNewBank = payMethod === 'Bank' || payMethod === 'Cheque';
+  const isNewMfs = payMethod === 'bKash' || payMethod === 'Nagad' || payMethod === 'Rocket';
+  const isCollectBank = collectMethod === 'Bank' || collectMethod === 'Cheque';
+  const isCollectMfs =
+    collectMethod === 'bKash' || collectMethod === 'Nagad' || collectMethod === 'Rocket';
+
   const handleCreateBaki = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!custName.trim() || !custPhone.trim() || !desc.trim()) return;
+    if (!custName.trim() || !custPhone.trim() || !desc.trim() || qtyNum <= 0) return;
     addBakiEntry({
       customerName: custName.trim(),
       customerPhone: custPhone.trim(),
       customerAddress: custAddr.trim(),
       description: desc.trim(),
-      qty: Math.max(1, Number(qty) || 1),
-      rate: Math.max(0, Number(rate) || 0),
-      paidAmount: Math.max(0, Number(paid) || 0),
+      qty: qtyNum,
+      rate: rateNum,
+      paidAmount: paidNum,
       paymentMethod: payMethod,
+      bankName: isNewBank ? bankName : undefined,
+      senderNumber: isNewMfs ? senderNumber.trim() || undefined : undefined,
+      trxId: isNewMfs || isNewBank ? trxId.trim() || undefined : undefined,
       note: note.trim(),
       date,
     });
     setFeedback('বাকি খাতায় এন্ট্রি ও কাস্টমার রেজিস্ট্রেশন সম্পন্ন হয়েছে।');
     setDesc('');
-    setPaid(0);
+    setQtyInput('');
+    setPaidInput('');
+    setSenderNumber('');
+    setTrxId('');
     setNote('');
     setTimeout(() => setFeedback(''), 3000);
   };
@@ -110,17 +148,21 @@ export const BakiKhataTab: React.FC = () => {
       customerId: selectedCustomer.id,
       amount: amt,
       paymentMethod: collectMethod,
+      bankName: isCollectBank ? collectBankName : undefined,
+      senderNumber: isCollectMfs ? collectSenderNumber.trim() || undefined : undefined,
+      trxId: isCollectMfs || isCollectBank ? collectTrxId.trim() || undefined : undefined,
       note: collectNote.trim(),
       date: collectDate,
     });
     setCollectAmount('');
+    setCollectSenderNumber('');
+    setCollectTrxId('');
     setCollectNote('');
-    setFeedback(`${selectedCustomer.name}-এর কাছ থেকে ${formatBDT(amt)} (${collectMethod}) জমা হয়েছে।`);
+    setFeedback(
+      `${selectedCustomer.name}-এর কাছ থেকে ${formatBDT(amt)} (${collectMethod}) জমা হয়েছে।`
+    );
     setTimeout(() => setFeedback(''), 3000);
   };
-
-  const computedTotal = Math.round((Number(qty) || 0) * (Number(rate) || 0));
-  const computedDue = Math.max(0, computedTotal - (Number(paid) || 0));
 
   return (
     <div className="space-y-6">
@@ -148,7 +190,7 @@ export const BakiKhataTab: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Add New Baki Sale Form + Customer Directory */}
+        {/* Left: Add New Baki Sale Form */}
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -196,8 +238,9 @@ export const BakiKhataTab: React.FC = () => {
                     type="number"
                     min={1}
                     required
-                    value={qty}
-                    onChange={(e) => setQty(Number(e.target.value))}
+                    placeholder="পরিমাণ"
+                    value={qtyInput}
+                    onChange={(e) => setQtyInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -208,8 +251,9 @@ export const BakiKhataTab: React.FC = () => {
                     min={0}
                     step="0.01"
                     required
-                    value={rate}
-                    onChange={(e) => setRate(Number(e.target.value))}
+                    placeholder="দর"
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -227,8 +271,9 @@ export const BakiKhataTab: React.FC = () => {
                   <input
                     type="number"
                     min={0}
-                    value={paid}
-                    onChange={(e) => setPaid(Number(e.target.value))}
+                    placeholder="0"
+                    value={paidInput}
+                    onChange={(e) => setPaidInput(e.target.value)}
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -254,6 +299,48 @@ export const BakiKhataTab: React.FC = () => {
                 </div>
               </div>
 
+              {isNewBank && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                  <select
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {BD_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="চেক / রেফারেন্স নং"
+                    value={trxId}
+                    onChange={(e) => setTrxId(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                </div>
+              )}
+
+              {isNewMfs && (
+                <div className="grid grid-cols-2 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                  <input
+                    type="tel"
+                    placeholder={`${payMethod} সেন্ডার নাম্বার`}
+                    value={senderNumber}
+                    onChange={(e) => setSenderNumber(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                  <input
+                    type="text"
+                    placeholder="TrxID (ট্রানজেকশন আইডি)"
+                    value={trxId}
+                    onChange={(e) => setTrxId(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono uppercase"
+                  />
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="date"
@@ -263,7 +350,7 @@ export const BakiKhataTab: React.FC = () => {
                 />
                 <input
                   type="text"
-                  placeholder="নোট / চেক বা ট্রানজেকশন নং"
+                  placeholder="নোট / কুরিয়ার বিবরণ"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   className="h-9 px-3 border border-slate-300 rounded-lg"
@@ -355,7 +442,10 @@ export const BakiKhataTab: React.FC = () => {
               </div>
 
               {/* Payment Collection Form */}
-              <form onSubmit={handleCollectBaki} className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5 text-xs">
+              <form
+                onSubmit={handleCollectBaki}
+                className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5 text-xs"
+              >
                 <p className="font-bold text-slate-900 flex items-center gap-1.5">
                   <Wallet className="w-4 h-4 text-emerald-700" />
                   বাকি টাকা জমা / আদায় করুন
@@ -388,10 +478,53 @@ export const BakiKhataTab: React.FC = () => {
                     className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
                   />
                 </div>
+
+                {isCollectBank && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={collectBankName}
+                      onChange={(e) => setCollectBankName(e.target.value)}
+                      className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      {BD_BANKS.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="চেক / ব্যাংক রেফারেন্স নং"
+                      value={collectTrxId}
+                      onChange={(e) => setCollectTrxId(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                    />
+                  </div>
+                )}
+
+                {isCollectMfs && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="tel"
+                      placeholder={`${collectMethod} নাম্বার`}
+                      value={collectSenderNumber}
+                      onChange={(e) => setCollectSenderNumber(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="TrxID (ট্রানজেকশন আইডি)"
+                      value={collectTrxId}
+                      onChange={(e) => setCollectTrxId(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono uppercase"
+                    />
+                  </div>
+                )}
+
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="নোট (যেমন: চেক নং / বিকাশ TrxID / ব্যাংক নাম)"
+                    placeholder="নোট (যেমন: রশিদ নং / মন্তব্য)"
                     value={collectNote}
                     onChange={(e) => setCollectNote(e.target.value)}
                     className="flex-1 h-9 px-3 border border-slate-300 rounded-lg bg-white"
@@ -406,34 +539,71 @@ export const BakiKhataTab: React.FC = () => {
               </form>
 
               {/* Transaction History */}
-              <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="space-y-2 max-h-64 overflow-y-auto">
                 <h4 className="text-xs font-bold text-slate-800">লেনদেন ও পেমেন্ট হিস্ট্রি</h4>
                 {selectedTxns.map((t) => (
                   <div
                     key={t.id}
-                    className="p-2.5 border border-slate-200 rounded-lg flex items-center justify-between text-xs"
+                    className="p-2.5 border border-slate-200 rounded-lg flex items-center justify-between gap-2 text-xs"
                   >
-                    <div>
+                    <div className="min-w-0">
                       <span className="font-semibold text-slate-900 block">{t.description}</span>
-                      <span className="text-[11px] text-slate-500">
-                        {t.date} · মাধ্যম: {t.paymentMethod} {t.note ? `· ${t.note}` : ''}
+                      <span className="text-[11px] text-slate-500 block">
+                        {t.date} · মাধ্যম: {t.paymentMethod}
+                        {t.bankName ? ` (${t.bankName})` : ''}
+                        {t.senderNumber ? ` · প্রেরক: ${t.senderNumber}` : ''}
+                        {t.trxId ? ` · TrxID: ${t.trxId}` : ''}
+                        {t.note ? ` · ${t.note}` : ''}
                       </span>
                     </div>
-                    <div className="text-right font-mono tabular-nums">
-                      {t.type === 'sale_due' ? (
-                        <>
-                          <span className="block text-slate-900 font-semibold">
-                            মোট: {formatBDT(t.totalAmount)}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right font-mono tabular-nums">
+                        {t.type === 'sale_due' ? (
+                          <>
+                            <span className="block text-slate-900 font-semibold">
+                              মোট: {formatBDT(t.totalAmount)}
+                            </span>
+                            <span className="text-[11px] text-emerald-700">
+                              জমা: {formatBDT(t.paidAmount)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="font-bold text-emerald-700">
+                            +{formatBDT(t.paidAmount)} আদায়
                           </span>
-                          <span className="text-[11px] text-emerald-700">
-                            জমা: {formatBDT(t.paidAmount)}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="font-bold text-emerald-700">
-                          +{formatBDT(t.paidAmount)} আদায়
-                        </span>
-                      )}
+                        )}
+                      </div>
+                      {canDelete &&
+                        (confirmDeleteId === t.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                archiveAndDeleteRecord('baki_txn', t.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-2 py-1 bg-rose-700 text-white rounded text-[10px] font-semibold"
+                            >
+                              নিশ্চিত
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-1.5 py-1 border border-slate-300 rounded text-[10px]"
+                            >
+                              না
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(t.id)}
+                            title="আর্কাইভ ডিলিট"
+                            className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
                     </div>
                   </div>
                 ))}

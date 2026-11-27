@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Camera,
   Coffee,
+  Edit3,
   MessageCircle,
   Plus,
   Printer,
@@ -26,13 +27,13 @@ export const StaffPayrollTab: React.FC = () => {
   } = useStore();
 
   const [selectedStaffId, setSelectedStaffId] = useState<string>(staffMembers[0]?.id ?? '');
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7)); // YYYY-MM
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [tiffinDate, setTiffinDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [tiffinToast, setTiffinToast] = useState('');
 
   // Quick Entry Form
   const [entryType, setEntryType] = useState<StaffLedgerType>('overtime');
-  const [entryUnits, setEntryUnits] = useState<number>(1);
+  const [entryUnitsInput, setEntryUnitsInput] = useState<string>('1');
   const [entryAmount, setEntryAmount] = useState<string>('');
   const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [entryNote, setEntryNote] = useState('');
@@ -43,9 +44,20 @@ export const StaffPayrollTab: React.FC = () => {
   const [newDesig, setNewDesig] = useState('মোল্ডিং অপারেটর');
   const [newPhone, setNewPhone] = useState('');
   const [newAddress, setNewAddress] = useState('');
-  const [newSalary, setNewSalary] = useState(12000);
-  const [newTiffin, setNewTiffin] = useState(10);
+  const [newSalaryInput, setNewSalaryInput] = useState('12000');
+  const [newTiffinInput, setNewTiffinInput] = useState('10');
   const [newPhoto, setNewPhoto] = useState('');
+
+  // Edit Existing Staff Profile Modal
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesig, setEditDesig] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editSalaryInput, setEditSalaryInput] = useState('');
+  const [editTiffinInput, setEditTiffinInput] = useState('');
+  const [editActive, setEditActive] = useState(true);
+  const [editPhoto, setEditPhoto] = useState('');
 
   // Printable Salary Slip Modal
   const [printStaff, setPrintStaff] = useState<StaffMember | null>(null);
@@ -69,13 +81,18 @@ export const StaffPayrollTab: React.FC = () => {
     const extraOtTotal = entries
       .filter((e) => e.type === 'extra_ot')
       .reduce((s, e) => s + e.amount, 0);
+    const loadUnloadTotal = entries
+      .filter((e) => e.type === 'load_unload')
+      .reduce((s, e) => s + e.amount, 0);
+    const loadUnloadCount = entries.filter((e) => e.type === 'load_unload').length;
     const advanceEntries = entries.filter((e) => e.type === 'advance');
     const advanceTotal = advanceEntries.reduce((s, e) => s + e.amount, 0);
     const paidTotal = entries
       .filter((e) => e.type === 'salary_paid')
       .reduce((s, e) => s + e.amount, 0);
 
-    const grossEarnings = staff.basicSalary + tiffinTotal + overtimeTotal + extraOtTotal;
+    const grossEarnings =
+      staff.basicSalary + tiffinTotal + overtimeTotal + extraOtTotal + loadUnloadTotal;
     const netPayable = grossEarnings - advanceTotal - paidTotal;
     const twoHaziraRate = Math.round((staff.basicSalary / 30) * 2);
 
@@ -86,6 +103,8 @@ export const StaffPayrollTab: React.FC = () => {
       overtimeTotal,
       overtimeCount,
       extraOtTotal,
+      loadUnloadTotal,
+      loadUnloadCount,
       advanceTotal,
       advanceCount: advanceEntries.length,
       paidTotal,
@@ -135,6 +154,36 @@ export const StaffPayrollTab: React.FC = () => {
     }
   };
 
+  const openEditStaff = (staff: StaffMember) => {
+    setEditingStaff(staff);
+    setEditName(staff.name);
+    setEditDesig(staff.designation);
+    setEditPhone(staff.phone);
+    setEditAddress(staff.address);
+    setEditSalaryInput(String(staff.basicSalary));
+    setEditTiffinInput(String(staff.dailyTiffinRate));
+    setEditActive(staff.active);
+    setEditPhoto(staff.photoUrl || '');
+  };
+
+  const handleSaveEditStaff = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStaff || !editName.trim() || !editPhone.trim()) return;
+    updateStaffMember(editingStaff.id, {
+      name: editName.trim(),
+      designation: editDesig.trim() || editingStaff.designation,
+      phone: editPhone.trim(),
+      address: editAddress.trim(),
+      basicSalary: Math.max(0, Number(editSalaryInput) || 0),
+      dailyTiffinRate: Math.max(0, Number(editTiffinInput) || 0),
+      active: editActive,
+      photoUrl: editPhoto || editingStaff.photoUrl,
+    });
+    setEditingStaff(null);
+    setTiffinToast(`${editName.trim()}-এর প্রোফাইল ও পদবী আপডেট হয়েছে।`);
+    setTimeout(() => setTiffinToast(''), 3000);
+  };
+
   const handleAutoTiffin = () => {
     const count = generateDailyTiffinForAll(tiffinDate);
     setTiffinToast(
@@ -145,6 +194,8 @@ export const StaffPayrollTab: React.FC = () => {
     setTimeout(() => setTiffinToast(''), 3500);
   };
 
+  const entryUnitsNum = Math.max(1, Number(entryUnitsInput) || 1);
+
   const handleRecordEntry = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff) return;
@@ -152,17 +203,18 @@ export const StaffPayrollTab: React.FC = () => {
     const twoHazira = Math.round((selectedStaff.basicSalary / 30) * 2);
     let finalAmount = Number(entryAmount) || 0;
     if (entryType === 'overtime' && !entryAmount) {
-      finalAmount = twoHazira * Math.max(1, entryUnits);
+      finalAmount = twoHazira * entryUnitsNum;
     } else if (entryType === 'tiffin' && !entryAmount) {
-      finalAmount = (selectedStaff.dailyTiffinRate || 10) * Math.max(1, entryUnits);
+      finalAmount = (selectedStaff.dailyTiffinRate || 10) * entryUnitsNum;
     }
 
     if (finalAmount <= 0) return;
 
     const defaultNoteMap: Record<StaffLedgerType, string> = {
       tiffin: 'দৈনিক নাস্তা ভাতা',
-      overtime: `${entryUnits}টি ওভারটাইম (২ হাজিরার সমান)`,
+      overtime: `${entryUnitsNum}টি ওভারটাইম (২ হাজিরার সমান)`,
       extra_ot: 'এক্সট্রা ওভারটাইম বেতন',
+      load_unload: 'গাড়ি লোড/আনলোড মজুরি',
       advance: 'অগ্রিম বেতন গ্রহণ',
       salary_paid: 'মাসিক বেতন পরিশোধ',
     };
@@ -170,7 +222,7 @@ export const StaffPayrollTab: React.FC = () => {
     recordStaffLedgerEntry({
       staffId: selectedStaff.id,
       type: entryType,
-      units: Math.max(1, entryUnits),
+      units: entryUnitsNum,
       amount: finalAmount,
       date: entryDate,
       note: entryNote.trim() || defaultNoteMap[entryType],
@@ -187,8 +239,8 @@ export const StaffPayrollTab: React.FC = () => {
       designation: newDesig.trim(),
       phone: newPhone.trim(),
       address: newAddress.trim(),
-      basicSalary: Number(newSalary) || 0,
-      dailyTiffinRate: Number(newTiffin) || 10,
+      basicSalary: Math.max(0, Number(newSalaryInput) || 0),
+      dailyTiffinRate: Math.max(0, Number(newTiffinInput) || 10),
       photoUrl: newPhoto || LOGO_FULL_TRANSPARENT,
       active: true,
       joinedAt: new Date().toISOString().slice(0, 10),
@@ -204,7 +256,7 @@ export const StaffPayrollTab: React.FC = () => {
     const sum = getStaffMonthSummary(staff);
     const cleanPhone = staff.phone.replace(/[^0-9]/g, '');
     const waPhone = cleanPhone.startsWith('88') ? cleanPhone : `88${cleanPhone}`;
-    const msg = `*${settings.shopName} — মাসিক বেতন বিবরণী (${selectedMonth})*\nনাম: ${staff.name}\nপদবী: ${staff.designation}\n\nমূল বেতন: ${formatBDT(staff.basicSalary)}\nনাস্তা (${sum.tiffinDays} দিন): +${formatBDT(sum.tiffinTotal)}\nওভারটাইম (${sum.overtimeCount}টি × ২ হাজিরা): +${formatBDT(sum.overtimeTotal)}\nএক্সট্রা ওভারটাইম: +${formatBDT(sum.extraOtTotal)}\nমোট প্রাপ্য: ${formatBDT(sum.grossEarnings)}\nঅগ্রিম গ্রহণ (${sum.advanceCount} বার): -${formatBDT(sum.advanceTotal)}\nপরিশোধিত: -${formatBDT(sum.paidTotal)}\n*মাস শেষে নিট বকেয়া: ${formatBDT(sum.netPayable)}*`;
+    const msg = `*${settings.shopName} — মাসিক বেতন বিবরণী (${selectedMonth})*\nনাম: ${staff.name}\nপদবী: ${staff.designation}\n\nমূল বেতন: ${formatBDT(staff.basicSalary)}\nনাস্তা (${sum.tiffinDays} দিন): +${formatBDT(sum.tiffinTotal)}\nওভারটাইম (${sum.overtimeCount}টি × ২ হাজিরা): +${formatBDT(sum.overtimeTotal)}\nএক্সট্রা ওভারটাইম: +${formatBDT(sum.extraOtTotal)}\nলোড/আনলোড মজুরি (${sum.loadUnloadCount} বার): +${formatBDT(sum.loadUnloadTotal)}\nমোট প্রাপ্য: ${formatBDT(sum.grossEarnings)}\nঅগ্রিম গ্রহণ (${sum.advanceCount} বার): -${formatBDT(sum.advanceTotal)}\nপরিশোধিত: -${formatBDT(sum.paidTotal)}\n*মাস শেষে নিট বকেয়া: ${formatBDT(sum.netPayable)}*`;
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -216,7 +268,7 @@ export const StaffPayrollTab: React.FC = () => {
             স্টাফ ও বেতন ব্যবস্থাপনা ({staffMembers.length} জন)
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            দৈনিক নাস্তা (৳১০), ২ হাজিরার ওভারটাইম, এক্সট্রা ওভারটাইম, অগ্রিম ও ছবিসহ স্যালারি প্রিন্ট
+            দৈনিক নাস্তা (৳১০), ২ হাজিরার ওভারটাইম, এক্সট্রা ওভারটাইম, লোড/আনলোড মজুরি, অগ্রিম, পদবী এডিট ও ছবিসহ স্যালারি প্রিন্ট
           </p>
         </div>
 
@@ -276,9 +328,8 @@ export const StaffPayrollTab: React.FC = () => {
         </div>
       )}
 
-      {/* Main Split: 15 Staff Table + Selected Staff Ledger */}
+      {/* Main Split: Staff Table + Selected Staff Ledger */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Staff List */}
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-800">
@@ -292,16 +343,18 @@ export const StaffPayrollTab: React.FC = () => {
                 <tr>
                   <th className="py-2.5 px-3">স্টাফ</th>
                   <th className="py-2.5 px-2 text-right">মূল বেতন</th>
-                  <th className="py-2.5 px-2 text-right">নাস্তা+OT</th>
+                  <th className="py-2.5 px-2 text-right">নাস্তা+OT+লোড</th>
                   <th className="py-2.5 px-2 text-right">অগ্রিম</th>
                   <th className="py-2.5 px-3 text-right">বকেয়া প্রাপ্য</th>
-                  <th className="py-2.5 px-3 text-right">প্রিন্ট</th>
+                  <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                 </tr>
               </thead>
               <tbody>
                 {staffMembers.map((staff) => {
                   const sum = getStaffMonthSummary(staff);
                   const active = selectedStaff?.id === staff.id;
+                  const totalExtras =
+                    sum.tiffinTotal + sum.overtimeTotal + sum.extraOtTotal + sum.loadUnloadTotal;
                   return (
                     <tr
                       key={staff.id}
@@ -318,7 +371,14 @@ export const StaffPayrollTab: React.FC = () => {
                             className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0 bg-white"
                           />
                           <div>
-                            <span className="font-semibold text-slate-900 block">{staff.name}</span>
+                            <span className="font-semibold text-slate-900 block">
+                              {staff.name}
+                              {!staff.active && (
+                                <span className="ml-1.5 text-[10px] text-rose-600 font-normal">
+                                  (নিষ্ক্রিয়)
+                                </span>
+                              )}
+                            </span>
                             <span className="text-[11px] text-slate-500">
                               {staff.designation} · {staff.phone}
                             </span>
@@ -329,7 +389,7 @@ export const StaffPayrollTab: React.FC = () => {
                         {formatBDT(staff.basicSalary)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-700">
-                        +{formatBDT(sum.tiffinTotal + sum.overtimeTotal + sum.extraOtTotal)}
+                        +{formatBDT(totalExtras)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-rose-700">
                         -{formatBDT(sum.advanceTotal)}
@@ -344,6 +404,14 @@ export const StaffPayrollTab: React.FC = () => {
                         className="py-2.5 px-3 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <button
+                          type="button"
+                          onClick={() => openEditStaff(staff)}
+                          title="প্রোফাইল ও পদবী এডিট"
+                          className="p-1.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 mr-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setPrintStaff(staff)}
@@ -388,7 +456,9 @@ export const StaffPayrollTab: React.FC = () => {
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) => handlePhotoUploadForStaff(selectedStaff.id, e.target.files?.[0])}
+                      onChange={(e) =>
+                        handlePhotoUploadForStaff(selectedStaff.id, e.target.files?.[0])
+                      }
                       className="hidden"
                     />
                   </label>
@@ -400,13 +470,22 @@ export const StaffPayrollTab: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPrintStaff(selectedStaff)}
-                  className="h-9 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <Printer className="w-3.5 h-3.5" /> স্যালারি প্রিন্ট
-                </button>
+                <div className="flex flex-col gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditStaff(selectedStaff)}
+                    className="h-8 px-2.5 border border-slate-300 hover:bg-slate-50 text-slate-800 text-[11px] font-semibold rounded-lg inline-flex items-center justify-center gap-1"
+                  >
+                    <Edit3 className="w-3 h-3" /> পদবী / প্রোফাইল এডিট
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintStaff(selectedStaff)}
+                    className="h-8 px-2.5 bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold rounded-lg inline-flex items-center justify-center gap-1"
+                  >
+                    <Printer className="w-3 h-3" /> স্যালারি প্রিন্ট
+                  </button>
+                </div>
               </div>
 
               {/* Monthly Breakdown */}
@@ -436,9 +515,17 @@ export const StaffPayrollTab: React.FC = () => {
                     )}
                   </span>
                 </div>
-                <div className="p-2.5 bg-rose-50/60 border border-rose-200 rounded-lg">
-                  <span className="text-rose-800 block">
-                    অগ্রিম ({selectedSummary.advanceCount} বার) + পরিশোধ
+                <div className="p-2.5 bg-teal-50/70 border border-teal-200 rounded-lg">
+                  <span className="text-teal-800 block">
+                    লোড-আনলোড মজুরি ({selectedSummary.loadUnloadCount} বার)
+                  </span>
+                  <span className="font-mono font-bold text-teal-900">
+                    +{formatBDT(selectedSummary.loadUnloadTotal)}
+                  </span>
+                </div>
+                <div className="col-span-2 p-2.5 bg-rose-50/60 border border-rose-200 rounded-lg flex items-center justify-between">
+                  <span className="text-rose-800">
+                    অগ্রিম ({selectedSummary.advanceCount} বার) + বেতন পরিশোধ
                   </span>
                   <span className="font-mono font-bold text-rose-900">
                     -{formatBDT(selectedSummary.advanceTotal + selectedSummary.paidTotal)}
@@ -454,10 +541,13 @@ export const StaffPayrollTab: React.FC = () => {
               </div>
 
               {/* Add Entry Form */}
-              <form onSubmit={handleRecordEntry} className="space-y-2.5 pt-2 border-t border-slate-200 text-xs">
+              <form
+                onSubmit={handleRecordEntry}
+                className="space-y-2.5 pt-2 border-t border-slate-200 text-xs"
+              >
                 <p className="font-bold text-slate-900 flex items-center gap-1.5">
                   <Wallet className="w-4 h-4 text-blue-900" />
-                  ওভারটাইম / অগ্রিম / নাস্তা / বেতন এন্ট্রি
+                  ওভারটাইম / অগ্রিম / নাস্তা / লোড-আনলোড / বেতন এন্ট্রি
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -467,6 +557,7 @@ export const StaffPayrollTab: React.FC = () => {
                   >
                     <option value="overtime">ওভারটাইম (+ ২ হাজিরার সমান)</option>
                     <option value="extra_ot">এক্সট্রা ওভারটাইম (+)</option>
+                    <option value="load_unload">লোড-আনলোড মজুরি (+)</option>
                     <option value="advance">অগ্রিম টাকা (-)</option>
                     <option value="tiffin">নাস্তার টাকা (+৳১০)</option>
                     <option value="salary_paid">বেতন পরিশোধ (-)</option>
@@ -488,19 +579,23 @@ export const StaffPayrollTab: React.FC = () => {
                       <input
                         type="number"
                         min={1}
-                        value={entryUnits}
-                        onChange={(e) => setEntryUnits(Math.max(1, Number(e.target.value) || 1))}
+                        value={entryUnitsInput}
+                        onChange={(e) => setEntryUnitsInput(e.target.value)}
                         className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                       />
                     </div>
                   )}
-                  <div className={entryType === 'overtime' || entryType === 'tiffin' ? '' : 'col-span-2'}>
+                  <div
+                    className={
+                      entryType === 'overtime' || entryType === 'tiffin' ? '' : 'col-span-2'
+                    }
+                  >
                     <span className="text-[10px] text-slate-500 block">
                       টাকার পরিমাণ (৳){' '}
                       {entryType === 'overtime'
-                        ? `— খালি রাখলে অটো ৳${selectedSummary.twoHaziraRate * entryUnits}`
+                        ? `— খালি রাখলে অটো ৳${selectedSummary.twoHaziraRate * entryUnitsNum}`
                         : entryType === 'tiffin'
-                          ? `— অটো ৳${(selectedStaff.dailyTiffinRate || 10) * entryUnits}`
+                          ? `— অটো ৳${(selectedStaff.dailyTiffinRate || 10) * entryUnitsNum}`
                           : ''}
                     </span>
                     <input
@@ -508,9 +603,9 @@ export const StaffPayrollTab: React.FC = () => {
                       min={0}
                       placeholder={
                         entryType === 'overtime'
-                          ? String(selectedSummary.twoHaziraRate * entryUnits)
+                          ? String(selectedSummary.twoHaziraRate * entryUnitsNum)
                           : entryType === 'tiffin'
-                            ? String((selectedStaff.dailyTiffinRate || 10) * entryUnits)
+                            ? String((selectedStaff.dailyTiffinRate || 10) * entryUnitsNum)
                             : 'টাকা লিখুন (যেমন ২০০০)'
                       }
                       value={entryAmount}
@@ -633,9 +728,9 @@ export const StaffPayrollTab: React.FC = () => {
                   <input
                     type="number"
                     required
-                    min={1000}
-                    value={newSalary}
-                    onChange={(e) => setNewSalary(Number(e.target.value))}
+                    min={0}
+                    value={newSalaryInput}
+                    onChange={(e) => setNewSalaryInput(e.target.value)}
                     className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -644,8 +739,8 @@ export const StaffPayrollTab: React.FC = () => {
                   <input
                     type="number"
                     min={0}
-                    value={newTiffin}
-                    onChange={(e) => setNewTiffin(Number(e.target.value))}
+                    value={newTiffinInput}
+                    onChange={(e) => setNewTiffinInput(e.target.value)}
                     className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -667,6 +762,120 @@ export const StaffPayrollTab: React.FC = () => {
                 className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
               >
                 স্টাফ প্রোফাইল সেভ করুন
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Existing Staff Profile & Designation Modal */}
+      {editingStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+          onClick={() => setEditingStaff(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-6 space-y-4 my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">স্টাফ প্রোফাইল ও পদবী আপডেট</h3>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditStaff} className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-600 block mb-1">স্টাফের নাম</label>
+                <input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-slate-600 block mb-1">পদবী (Designation)</label>
+                  <input
+                    required
+                    value={editDesig}
+                    onChange={(e) => setEditDesig(e.target.value)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-600 block mb-1">মোবাইল নাম্বার</label>
+                  <input
+                    required
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-slate-600 block mb-1">ঠিকানা</label>
+                <input
+                  value={editAddress}
+                  onChange={(e) => setEditAddress(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-slate-600 block mb-1">মূল বেতন (৳)</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={editSalaryInput}
+                    onChange={(e) => setEditSalaryInput(e.target.value)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-600 block mb-1">দৈনিক নাস্তা (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editTiffinInput}
+                    onChange={(e) => setEditTiffinInput(e.target.value)}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editActive}
+                    onChange={(e) => setEditActive(e.target.checked)}
+                  />
+                  <span>সক্রিয় স্টাফ (অটো নাস্তা পাবে)</span>
+                </label>
+                <label className="px-3 py-1.5 border border-slate-300 rounded-lg cursor-pointer inline-flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5" /> নতুন ছবি
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setEditPhoto(await compressPhoto(f));
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              <button
+                type="submit"
+                className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+              >
+                পরিবর্তন সেভ করুন
               </button>
             </form>
           </div>
@@ -789,7 +998,9 @@ export const StaffPayrollTab: React.FC = () => {
                         </tr>
                         <tr>
                           <td className="py-2 font-sans">দৈনিক নাস্তার টাকা</td>
-                          <td className="py-2 text-right">{sum.tiffinDays} দিন × ৳১০</td>
+                          <td className="py-2 text-right">
+                            {sum.tiffinDays} দিন × ৳{printStaff.dailyTiffinRate || 10}
+                          </td>
                           <td className="py-2 text-right text-emerald-800">
                             +{formatBDT(sum.tiffinTotal)}
                           </td>
@@ -808,6 +1019,13 @@ export const StaffPayrollTab: React.FC = () => {
                           <td className="py-2 text-right">বোনাস / অতিরিক্ত</td>
                           <td className="py-2 text-right text-emerald-800">
                             +{formatBDT(sum.extraOtTotal)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2 font-sans">গাড়ি লোড-আনলোড মজুরি</td>
+                          <td className="py-2 text-right">{sum.loadUnloadCount} বার</td>
+                          <td className="py-2 text-right text-emerald-800">
+                            +{formatBDT(sum.loadUnloadTotal)}
                           </td>
                         </tr>
                         <tr>

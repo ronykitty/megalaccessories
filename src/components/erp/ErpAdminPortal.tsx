@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Boxes,
+  Cog,
   ExternalLink,
   Eye,
   EyeOff,
@@ -18,12 +19,14 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { LOGO_HORIZONTAL } from '../../data/seedData';
+import type { UserPermissions, UserRole } from '../../types';
 import { AccountingCrmTab } from './AccountingCrmTab';
 import { BakiKhataTab } from './BakiKhataTab';
 import { ErpOverviewTab } from './ErpOverviewTab';
 import { FactoryExpensesTab } from './FactoryExpensesTab';
 import { InventoryTab } from './InventoryTab';
 import { PosOrdersTab } from './PosOrdersTab';
+import { ProductionMakingTab } from './ProductionMakingTab';
 import { SettingsDiagnosticsTab } from './SettingsDiagnosticsTab';
 import { StaffPayrollTab } from './StaffPayrollTab';
 
@@ -34,6 +37,7 @@ interface ErpAdminPortalProps {
 type ErpTab =
   | 'overview'
   | 'pos'
+  | 'production'
   | 'inventory'
   | 'baki'
   | 'staff'
@@ -42,7 +46,7 @@ type ErpTab =
   | 'settings';
 
 export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStorefront }) => {
-  const { authToken, authUser, setSession, logout, settings } = useStore();
+  const { authToken, authUser, setSession, logout, settings, staffMembers } = useStore();
 
   // Clean empty email + password login state
   const [loginEmail, setLoginEmail] = useState('');
@@ -68,7 +72,16 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
         }),
       });
       const rawText = await res.text();
-      let data: { token?: string; user?: { email: string; role: 'super_admin' | 'manager' | 'staff'; name: string }; error?: string } = {};
+      let data: {
+        token?: string;
+        user?: {
+          email: string;
+          role: UserRole;
+          name: string;
+          permissions?: UserPermissions;
+        };
+        error?: string;
+      } = {};
       try {
         data = JSON.parse(rawText);
       } catch {
@@ -185,33 +198,42 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
   }
 
   const isSuperAdmin = authUser.role === 'super_admin';
+  const canAccessSettings =
+    isSuperAdmin ||
+    Boolean(authUser.permissions?.canManageSettings) ||
+    Boolean(authUser.permissions?.canManageUsers);
 
   const navItems: Array<{
     id: ErpTab;
     label: string;
     icon: React.ReactNode;
-    superAdminOnly?: boolean;
+    settingsOnly?: boolean;
   }> = [
     { id: 'overview', label: 'ড্যাশবোর্ড', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'pos', label: 'অর্ডার ও ডেলিভারি চালান', icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'production', label: 'প্রোডাকশন, মেকিং ও রিটার্ন', icon: <Cog className="w-4 h-4" /> },
     { id: 'inventory', label: 'ইনভেন্টরি ও স্টক', icon: <Boxes className="w-4 h-4" /> },
     { id: 'baki', label: 'বাকি খাতা', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'staff', label: 'স্টাফ ও বেতন (১৫ জন)', icon: <Users className="w-4 h-4" /> },
+    {
+      id: 'staff',
+      label: `স্টাফ ও বেতন (${staffMembers.length} জন)`,
+      icon: <Users className="w-4 h-4" />,
+    },
     { id: 'factory', label: 'কারখানা, ভ্যান ও ব্যয়', icon: <Factory className="w-4 h-4" /> },
     {
       id: 'accounting',
-      label: 'বিস্তারিত রিপোর্ট ও CRM',
+      label: 'বিস্তারিত রিপোর্ট ও রিকভারি',
       icon: <FileSpreadsheet className="w-4 h-4" />,
     },
     {
       id: 'settings',
       label: 'সেটিংস, এক্সেস ও ডেমো ক্লিয়ার',
       icon: <Settings className="w-4 h-4" />,
-      superAdminOnly: true,
+      settingsOnly: true,
     },
   ];
 
-  const visibleNav = navItems.filter((item) => !item.superAdminOnly || isSuperAdmin);
+  const visibleNav = navItems.filter((item) => !item.settingsOnly || canAccessSettings);
   const currentTitle = visibleNav.find((n) => n.id === activeTab)?.label ?? 'ড্যাশবোর্ড';
 
   return (
@@ -305,6 +327,13 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setActiveTab('production')}
+              className="hidden md:inline-flex h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg items-center whitespace-nowrap"
+            >
+              + দৈনিক প্রোডাকশন
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('baki')}
               className="hidden sm:inline-flex h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg items-center whitespace-nowrap"
             >
@@ -366,12 +395,13 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
             />
           )}
           {activeTab === 'pos' && <PosOrdersTab />}
+          {activeTab === 'production' && <ProductionMakingTab />}
           {activeTab === 'inventory' && <InventoryTab role={authUser.role} />}
           {activeTab === 'baki' && <BakiKhataTab />}
           {activeTab === 'staff' && <StaffPayrollTab />}
           {activeTab === 'factory' && <FactoryExpensesTab />}
           {activeTab === 'accounting' && <AccountingCrmTab role={authUser.role} />}
-          {activeTab === 'settings' && isSuperAdmin && <SettingsDiagnosticsTab />}
+          {activeTab === 'settings' && canAccessSettings && <SettingsDiagnosticsTab />}
         </main>
       </div>
     </div>

@@ -17,7 +17,31 @@ import {
   runSupabaseDiagnostics,
   type TableHealthResult,
 } from '../../lib/supabase';
-import type { TeamAccessMember, UserRole } from '../../types';
+import type { TeamAccessMember, UserPermissions, UserRole } from '../../types';
+
+const DEFAULT_PERMS_BY_ROLE: Record<UserRole, UserPermissions> = {
+  super_admin: {
+    canDelete: true,
+    canViewReports: true,
+    canManageSettings: true,
+    canRestoreDeleted: true,
+    canManageUsers: true,
+  },
+  manager: {
+    canDelete: true,
+    canViewReports: true,
+    canManageSettings: false,
+    canRestoreDeleted: false,
+    canManageUsers: false,
+  },
+  staff: {
+    canDelete: false,
+    canViewReports: false,
+    canManageSettings: false,
+    canRestoreDeleted: false,
+    canManageUsers: false,
+  },
+};
 
 export const SettingsDiagnosticsTab: React.FC = () => {
   const {
@@ -44,8 +68,8 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   // Coupon form
   const [cpnCode, setCpnCode] = useState('');
   const [cpnType, setCpnType] = useState<'percent' | 'flat'>('percent');
-  const [cpnVal, setCpnVal] = useState(5);
-  const [cpnMin, setCpnMin] = useState(2000);
+  const [cpnVal, setCpnVal] = useState('5');
+  const [cpnMin, setCpnMin] = useState('2000');
 
   // Team Access Management (burhanuddinrony@gmail.com only)
   const [accounts, setAccounts] = useState<Array<TeamAccessMember & { hasPasscode?: boolean }>>([]);
@@ -54,6 +78,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [accRole, setAccRole] = useState<UserRole>('manager');
   const [accPass, setAccPass] = useState('');
   const [accActive, setAccActive] = useState(true);
+  const [accPerms, setAccPerms] = useState<UserPermissions>(DEFAULT_PERMS_BY_ROLE.manager);
   const [accMsg, setAccMsg] = useState('');
 
   // Supabase Setup & Diagnostics
@@ -62,6 +87,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [healthResults, setHealthResults] = useState<TableHealthResult[] | null>(null);
   const [healthStatusMsg, setHealthStatusMsg] = useState('');
   const [syncingCatalog, setSyncingCatalog] = useState(false);
+
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
 
   useEffect(() => {
     if (!authToken) return;
@@ -80,7 +109,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
     updateSettings(form);
-    setSavedMsg('কোম্পানি ও ডেলিভারি সেটিংস সেভ করা হয়েছে।');
+    setSavedMsg('কোম্পানি, যোগাযোগ ও পূর্বের হিসাব সেটিংস সেভ করা হয়েছে।');
     setTimeout(() => setSavedMsg(''), 2500);
   };
 
@@ -99,13 +128,14 @@ export const SettingsDiagnosticsTab: React.FC = () => {
         role: accRole,
         passcode: accPass.trim() || undefined,
         active: accActive,
+        permissions: accPerms,
       }),
     });
     const data = await res.json();
     if (res.ok) {
       if (Array.isArray(data.accounts)) setAccounts(data.accounts);
       setAccPass('');
-      setAccMsg(`${accEmail.trim()} অ্যাকাউন্ট সফলভাবে আপডেট হয়েছে।`);
+      setAccMsg(`${accEmail.trim()} অ্যাকাউন্ট ও পারমিশন সফলভাবে আপডেট হয়েছে।`);
     } else {
       setAccMsg(data.error ?? 'আপডেট করা যায়নি।');
     }
@@ -149,7 +179,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
           সুপার অ্যাডমিন সেটিংস, ইউজার এক্সেস ও ডাটা ক্লিয়ার
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          শুধুমাত্র মূল অ্যাডমিন (burhanuddinrony@gmail.com)-এর জন্য: ম্যানেজার/স্টাফ পাসকোড, ডেমো ডাটা মুছে ফেলা এবং Supabase সেটআপ
+          মূল অ্যাডমিন (burhanuddinrony@gmail.com): ইউজার রোল ও পারমিশন, পূর্বের হিসাব, ডেমো ক্লিয়ার এবং Supabase সেটআপ
         </p>
       </div>
 
@@ -162,7 +192,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
           }`}
         >
           <Shield className="w-3.5 h-3.5 text-blue-900" />
-          টিম এক্সেস ও ডেমো ডাটা ক্লিয়ার
+          টিম এক্সেস, পারমিশন ও ডেমো ক্লিয়ার
         </button>
         <button
           type="button"
@@ -172,7 +202,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
           }`}
         >
           <Sliders className="w-3.5 h-3.5" />
-          প্রতিষ্ঠান, ডেলিভারি ও কুপন
+          প্রতিষ্ঠান, পূর্বের হিসাব ও কুপন
         </button>
         <button
           type="button"
@@ -188,15 +218,15 @@ export const SettingsDiagnosticsTab: React.FC = () => {
 
       {subTab === 'team' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Team User Access Management */}
+          {/* Team User Access & Granular Permissions Management */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
             <div className="border-b border-slate-200 pb-3">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-blue-900" />
-                ইউজার রোল ও পাসকোড ম্যানেজমেন্ট (Future Admin / Manager / Staff)
+                ইউজার রোল, পাসকোড ও কাস্টম পারমিশন ম্যানেজমেন্ট
               </h2>
               <p className="text-slate-500 mt-0.5">
-                ম্যানেজার (atiqurrahman1913@gmail.com) ড্যাশবোর্ড ও রিপোর্ট দেখতে পারবেন কিন্তু ডিলিট, ডেমো ক্লিয়ার বা এই সেটিংস পেজ দেখতে পারবেন না।
+                নতুন অ্যাকাউন্ট তৈরি বা বিদ্যমান অ্যাকাউন্টে ডিলিট, রিপোর্ট, রিস্টোর ও সেটিংস পারমিশন নির্ধারণ করুন।
               </p>
             </div>
 
@@ -235,10 +265,14 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   <label className="font-medium text-slate-700 block mb-1">রোল (Role)</label>
                   <select
                     value={accRole}
-                    onChange={(e) => setAccRole(e.target.value as UserRole)}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as UserRole;
+                      setAccRole(nextRole);
+                      setAccPerms(DEFAULT_PERMS_BY_ROLE[nextRole]);
+                    }}
                     className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
                   >
-                    <option value="manager">Manager (ড্যাশবোর্ড ও রিপোর্ট, নো ডিলিট)</option>
+                    <option value="manager">Manager (রিপোর্ট ও অপারেশন)</option>
                     <option value="staff">Staff (POS ও স্টক)</option>
                     <option value="super_admin">Full Admin (সব ক্ষমতা)</option>
                   </select>
@@ -249,7 +283,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   </label>
                   <input
                     type="password"
-                    placeholder="নতুন পাসকোড দিন"
+                    placeholder="পরিবর্তন করলে লিখুন"
                     value={accPass}
                     onChange={(e) => setAccPass(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
@@ -263,6 +297,53 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                       onChange={(e) => setAccActive(e.target.checked)}
                     />
                     <span>অ্যাকাউন্ট সক্রিয়</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Granular Permissions */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                <span className="font-bold text-slate-800 block">
+                  কাস্টম পারমিশন সেটিংস:
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={accPerms.canViewReports}
+                      onChange={(e) =>
+                        setAccPerms({ ...accPerms, canViewReports: e.target.checked })
+                      }
+                    />
+                    <span>রিপোর্ট ও আর্থিক লাভ-ক্ষতি দেখতে পারবে</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={accPerms.canDelete}
+                      onChange={(e) => setAccPerms({ ...accPerms, canDelete: e.target.checked })}
+                    />
+                    <span>ডাটা ডিলিট করতে পারবে (আর্কাইভে যাবে)</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={accPerms.canRestoreDeleted}
+                      onChange={(e) =>
+                        setAccPerms({ ...accPerms, canRestoreDeleted: e.target.checked })
+                      }
+                    />
+                    <span>ডিলিট হওয়া ডাটা রিস্টোর করতে পারবে</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={accPerms.canManageSettings}
+                      onChange={(e) =>
+                        setAccPerms({ ...accPerms, canManageSettings: e.target.checked })
+                      }
+                    />
+                    <span>সেটিংস ও পূর্বের হিসাব পরিবর্তন</span>
                   </label>
                 </div>
               </div>
@@ -304,6 +385,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                         setAccName(a.name);
                         setAccRole(a.role);
                         setAccActive(a.active);
+                        setAccPerms(a.permissions ?? DEFAULT_PERMS_BY_ROLE[a.role]);
                       }}
                       className="text-blue-900 hover:underline font-medium"
                     >
@@ -327,7 +409,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     স্যাম্পল ডেমো ডাটা ক্লিয়ার করুন (Fresh Business Start)
                   </h2>
                   <p className="text-slate-600 mt-1 leading-relaxed">
-                    রিয়েল কাজ শুরু করার আগে সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ অগ্রিম/ওভারটাইম লগ, ভ্যান ডেলিভারি ও টেস্ট খরচ মুছে ফেলুন। মূল প্রোডাক্ট (৪টি ক্যাসিং/ট্রে), ১৫ জন স্টাফ প্রোফাইল ও সেটিংস অক্ষুণ্ণ থাকবে।
+                    রিয়েল কাজ শুরু করার আগে সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ অগ্রিম/ওভারটাইম লগ, ভ্যান ডেলিভারি, প্রোডাকশন ও টেস্ট খরচ মুছে ফেলুন। মূল প্রোডাক্ট, ১৫ জন স্টাফ প্রোফাইল ও সেটিংস অক্ষুণ্ণ থাকবে।
                   </p>
                 </div>
               </div>
@@ -396,7 +478,9 @@ export const SettingsDiagnosticsTab: React.FC = () => {
             onSubmit={handleSaveGeneral}
             className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs"
           >
-            <h2 className="text-sm font-bold text-slate-900">প্রতিষ্ঠান, ডেলিভারি ও পেমেন্ট সেটিংস</h2>
+            <h2 className="text-sm font-bold text-slate-900">
+              প্রতিষ্ঠান, যোগাযোগ, পূর্বের হিসাব ও পেমেন্ট সেটিংস
+            </h2>
             {savedMsg && (
               <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-medium">
                 {savedMsg}
@@ -429,10 +513,20 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="font-medium text-slate-700 block mb-1">ফোন / হটলাইন</label>
+                <label className="font-medium text-slate-700 block mb-1">অফিস / মালিক ফোন</label>
                 <input
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">
+                  ম্যানেজার ফোন (স্টোরফ্রন্ট অর্ডার ও হেল্পলাইন)
+                </label>
+                <input
+                  value={form.managerPhone}
+                  onChange={(e) => setForm({ ...form, managerPhone: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
                 />
               </div>
@@ -441,6 +535,19 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 <input
                   value={form.whatsapp}
                   onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="font-medium text-slate-700 block mb-1">গ্লোবাল ছাড় (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={form.globalDiscountPercent}
+                  onChange={(e) =>
+                    setForm({ ...form, globalDiscountPercent: Number(e.target.value) || 0 })
+                  }
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
                 />
               </div>
@@ -458,44 +565,59 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">গ্লোবাল ছাড় (%)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={form.globalDiscountPercent}
-                  onChange={(e) => setForm({ ...form, globalDiscountPercent: Number(e.target.value) })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">ফ্রি ডেলিভারি (৳)</label>
-                <input
-                  type="number"
-                  value={form.freeDeliveryThreshold}
-                  onChange={(e) => setForm({ ...form, freeDeliveryThreshold: Number(e.target.value) })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">ঢাকার ভেতরে (৳)</label>
-                <input
-                  type="number"
-                  value={form.insideDhakaFee}
-                  onChange={(e) => setForm({ ...form, insideDhakaFee: Number(e.target.value) })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <div>
-                <label className="font-medium text-slate-700 block mb-1">ঢাকার বাইরে (৳)</label>
-                <input
-                  type="number"
-                  value={form.outsideDhakaFee}
-                  onChange={(e) => setForm({ ...form, outsideDhakaFee: Number(e.target.value) })}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                />
+            {/* Opening Balances Section */}
+            <div className="p-3.5 bg-blue-50/50 border border-blue-200 rounded-xl space-y-2.5">
+              <h3 className="font-bold text-blue-950">
+                সফটওয়্যার শুরুর পূর্বের হিসাব (Opening Balances)
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="text-[11px] text-slate-600 block mb-1">পূর্বের ক্যাশ (৳)</label>
+                  <input
+                    type="number"
+                    value={form.openingCashBalance}
+                    onChange={(e) =>
+                      setForm({ ...form, openingCashBalance: Number(e.target.value) || 0 })
+                    }
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-600 block mb-1">পূর্বের ব্যাংক (৳)</label>
+                  <input
+                    type="number"
+                    value={form.openingBankBalance}
+                    onChange={(e) =>
+                      setForm({ ...form, openingBankBalance: Number(e.target.value) || 0 })
+                    }
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-600 block mb-1">পূর্বের মার্কেট বাকি (৳)</label>
+                  <input
+                    type="number"
+                    value={form.openingPreviousBaki}
+                    onChange={(e) =>
+                      setForm({ ...form, openingPreviousBaki: Number(e.target.value) || 0 })
+                    }
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-600 block mb-1">পূর্বের সাপ্লায়ার দেনা</label>
+                  <input
+                    type="number"
+                    value={form.openingPreviousSupplierDue}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        openingPreviousSupplierDue: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                  />
+                </div>
               </div>
             </div>
 
@@ -581,7 +703,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               <input
                 type="number"
                 value={cpnVal}
-                onChange={(e) => setCpnVal(Number(e.target.value))}
+                onChange={(e) => setCpnVal(e.target.value)}
                 className="h-8 px-2 border border-slate-300 rounded font-mono"
               />
               <button
@@ -591,8 +713,8 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   addCoupon({
                     code: cpnCode.trim(),
                     type: cpnType,
-                    value: cpnVal,
-                    minOrderAmount: cpnMin,
+                    value: Number(cpnVal) || 0,
+                    minOrderAmount: Number(cpnMin) || 0,
                     active: true,
                   });
                   setCpnCode('');
@@ -607,7 +729,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               <input
                 type="number"
                 value={cpnMin}
-                onChange={(e) => setCpnMin(Number(e.target.value))}
+                onChange={(e) => setCpnMin(e.target.value)}
                 className="w-24 h-7 px-2 border border-slate-200 rounded font-mono"
               />
             </div>
@@ -734,7 +856,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
             <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Complete Supabase SQL (Tables + RLS Policies + Atomic RPC Functions)
+                  Complete Supabase SQL (23 Tables + Idempotent RLS Policies + Grants)
                 </h3>
                 <p className="text-xs text-slate-500">
                   কপি করে Supabase SQL Editor-এ পেস্ট করে Run করুন।

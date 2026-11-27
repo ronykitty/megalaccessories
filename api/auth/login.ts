@@ -104,16 +104,42 @@ export default function handler(req: VercelReq, res: VercelRes) {
       return;
     }
 
+    const permissions =
+      record.role === 'super_admin'
+        ? {
+            canDelete: true,
+            canViewReports: true,
+            canManageSettings: true,
+            canRestoreDeleted: true,
+            canManageUsers: true,
+          }
+        : record.role === 'manager'
+          ? {
+              canDelete: true,
+              canViewReports: true,
+              canManageSettings: false,
+              canRestoreDeleted: false,
+              canManageUsers: false,
+            }
+          : {
+              canDelete: false,
+              canViewReports: false,
+              canManageSettings: false,
+              canRestoreDeleted: false,
+              canManageUsers: false,
+            };
+
     const user = {
       email: record.email,
       role: record.role,
       name: record.name,
+      permissions,
       exp: Date.now() + 12 * 60 * 60 * 1000,
     };
 
     res.status(200).json({
       token: signToken(user),
-      user: { email: user.email, role: user.role, name: user.name },
+      user: { email: user.email, role: user.role, name: user.name, permissions },
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Login error';

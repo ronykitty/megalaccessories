@@ -10,19 +10,59 @@ export interface StoredHash {
   hash: string;
 }
 
+export interface UserPermissions {
+  canDelete: boolean;
+  canViewReports: boolean;
+  canManageSettings: boolean;
+  canRestoreDeleted: boolean;
+  canManageUsers: boolean;
+}
+
 export interface AccountRecord {
   email: string;
   name: string;
   role: 'super_admin' | 'manager' | 'staff';
   passHash: StoredHash | null;
   active: boolean;
+  permissions: UserPermissions;
 }
 
 export interface SessionPayload {
   email: string;
   role: 'super_admin' | 'manager' | 'staff';
   name: string;
+  permissions: UserPermissions;
   exp: number;
+}
+
+export function defaultPermissionsForRole(
+  role: 'super_admin' | 'manager' | 'staff'
+): UserPermissions {
+  if (role === 'super_admin') {
+    return {
+      canDelete: true,
+      canViewReports: true,
+      canManageSettings: true,
+      canRestoreDeleted: true,
+      canManageUsers: true,
+    };
+  }
+  if (role === 'manager') {
+    return {
+      canDelete: true,
+      canViewReports: true,
+      canManageSettings: false,
+      canRestoreDeleted: false,
+      canManageUsers: false,
+    };
+  }
+  return {
+    canDelete: false,
+    canViewReports: false,
+    canManageSettings: false,
+    canRestoreDeleted: false,
+    canManageUsers: false,
+  };
 }
 
 export const accountsStore: Map<string, AccountRecord> = new Map([
@@ -37,6 +77,7 @@ export const accountsStore: Map<string, AccountRecord> = new Map([
         hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
       },
       active: true,
+      permissions: defaultPermissionsForRole('super_admin'),
     },
   ],
   [
@@ -50,6 +91,7 @@ export const accountsStore: Map<string, AccountRecord> = new Map([
         hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
       },
       active: true,
+      permissions: defaultPermissionsForRole('manager'),
     },
   ],
 ]);
@@ -112,7 +154,18 @@ export function extractBearerUser(authHeader: string | string[] | undefined): Se
 export function authenticateCredentials(
   email: unknown,
   passcode: unknown
-): { ok: true; token: string; user: { email: string; role: 'super_admin' | 'manager' | 'staff'; name: string } } | { ok: false; status: number; error: string } {
+):
+  | {
+      ok: true;
+      token: string;
+      user: {
+        email: string;
+        role: 'super_admin' | 'manager' | 'staff';
+        name: string;
+        permissions: UserPermissions;
+      };
+    }
+  | { ok: false; status: number; error: string } {
   if (typeof email !== 'string' || !email.trim()) {
     return { ok: false, status: 400, error: 'ইমেইল ঠিকানা দিন।' };
   }
@@ -145,12 +198,18 @@ export function authenticateCredentials(
     email: record.email,
     role: record.role,
     name: record.name,
+    permissions: record.permissions ?? defaultPermissionsForRole(record.role),
     exp: Date.now() + 12 * 60 * 60 * 1000,
   };
 
   return {
     ok: true,
     token: signToken(user),
-    user: { email: user.email, role: user.role, name: user.name },
+    user: {
+      email: user.email,
+      role: user.role,
+      name: user.name,
+      permissions: user.permissions,
+    },
   };
 }
