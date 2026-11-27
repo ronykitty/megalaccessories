@@ -81,3 +81,62 @@ export function trackMarketingEvent(
     w.fbq('track', eventName, params);
   }
 }
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+
+export function toEnDigits(input: string): string {
+  return input.replace(/[০-৯]/g, (d) => String(BN_DIGITS.indexOf(d)));
+}
+
+export function toBnDigits(input: number | string): string {
+  return String(input).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d);
+}
+
+export function normalizeBdPhone(raw: string): string {
+  let digits = toEnDigits(raw).replace(/[\s\-()]/g, '');
+  if (digits.startsWith('+880')) digits = digits.slice(3);
+  else if (digits.startsWith('880')) digits = digits.slice(2);
+  else if (digits.startsWith('+')) digits = digits.slice(1);
+  return digits;
+}
+
+export function isValidBdPhone(raw: string): boolean {
+  const clean = normalizeBdPhone(raw);
+  return /^01[3-9]\d{8}$/.test(clean);
+}
+
+const BN_ONES: Record<number, string> = {
+  1: 'এক',
+  2: 'দুই',
+  3: 'তিন',
+  4: 'চার',
+  5: 'পাঁচ',
+  6: 'ছয়',
+  7: 'সাত',
+  8: 'আট',
+  9: 'নয়',
+  10: 'দশ',
+  11: 'এগারো',
+  12: 'বারো',
+  13: 'তেরো',
+  14: 'চৌদ্দ',
+  15: 'পনেরো',
+  16: 'ষোলো',
+  17: 'সতেরো',
+  18: 'আঠারো',
+  19: 'উনিশ',
+  20: 'বিশ',
+  25: 'পঁচিশ',
+  30: 'ত্রিশ',
+  40: 'চল্লিশ',
+  50: 'পঞ্চাশ',
+  100: 'একশ',
+};
+
+export function formatBundleLabel(bundles?: number): string {
+  if (!bundles || bundles <= 0) return '';
+  const bnNum = toBnDigits(String(bundles).padStart(2, '0'));
+  const word = BN_ONES[bundles];
+  return word ? `(${word}) ${bnNum} বান্ডিল` : `${bnNum} বান্ডিল`;
+}
+

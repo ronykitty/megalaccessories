@@ -80,6 +80,7 @@ export interface OrderItem {
   size: string;
   color: string;
   unitType: UnitType;
+  bundleQty?: number;
   qty: number;
   unitPrice: number;
   discountAmount: number;
@@ -92,6 +93,8 @@ export interface Order {
   orderCode: string;
   customerId?: string;
   customerName: string;
+  factoryName?: string;
+  district?: string;
   customerPhone: string;
   customerAddress: string;
   deliveryZone: DeliveryZone;
@@ -396,6 +399,8 @@ export interface Expense {
 export interface Customer {
   id: string;
   name: string;
+  factoryName?: string;
+  district?: string;
   phone: string;
   pin?: string;
   address: string;

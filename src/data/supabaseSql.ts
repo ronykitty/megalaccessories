@@ -47,6 +47,8 @@ WHERE active = true;
 CREATE TABLE IF NOT EXISTS public.customers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
+  factory_name TEXT DEFAULT '',
+  district TEXT DEFAULT '',
   phone TEXT UNIQUE NOT NULL,
   pin_hash TEXT DEFAULT NULL,
   address TEXT DEFAULT '',
@@ -85,6 +87,8 @@ CREATE TABLE IF NOT EXISTS public.orders (
   order_code TEXT UNIQUE NOT NULL,
   customer_id UUID REFERENCES public.customers(id) ON DELETE SET NULL,
   customer_name TEXT NOT NULL,
+  factory_name TEXT DEFAULT '',
+  district TEXT DEFAULT '',
   customer_phone TEXT NOT NULL,
   customer_address TEXT NOT NULL,
   delivery_zone TEXT NOT NULL DEFAULT 'inside_dhaka',
@@ -392,6 +396,11 @@ ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS bank_name TEXT DEF
 ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
 ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS trx_id TEXT DEFAULT '';
 
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS factory_name TEXT DEFAULT '';
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS district TEXT DEFAULT '';
+
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS factory_name TEXT DEFAULT '';
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS district TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
 

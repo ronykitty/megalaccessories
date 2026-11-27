@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { FileText, Printer, Receipt, X } from 'lucide-react';
+import { FileText, Printer, Receipt, Truck, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import {
   LOGO_FULL_TRANSPARENT,
@@ -8,10 +8,13 @@ import {
   LOGO_THERMAL_80MM,
 } from '../../data/seedData';
 import type { Order } from '../../types';
-import { formatBDT, formatDateTime } from '../../utils/format';
+import { formatBDT, formatBundleLabel, formatDateTime, toBnDigits } from '../../utils/format';
+
+export type PrintVoucherMode = 'challan' | 'a4' | 'thermal80' | 'thermal58';
 
 interface PrintVoucherModalProps {
   order: Order | null;
+  initialMode?: PrintVoucherMode;
   onClose: () => void;
 }
 
@@ -31,10 +34,18 @@ function formatStampTimestamp(iso: string): string {
   }
 }
 
-export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onClose }) => {
-  const { settings } = useStore();
-  const [mode, setMode] = useState<'a4' | 'thermal80' | 'thermal58'>('a4');
+export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
+  order,
+  initialMode = 'challan',
+  onClose,
+}) => {
+  const { settings, products } = useStore();
+  const [mode, setMode] = useState<PrintVoucherMode>(initialMode);
   const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode, order?.id]);
 
   useEffect(() => {
     if (!order) return;
@@ -44,10 +55,83 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
       .catch(() => setQrDataUrl(''));
   }, [order]);
 
+  // Build standardized challan item list: all active catalog items (4 core + any newly added) + any custom items in order
+  const challanRows = useMemo(() => {
+    if (!order) return [];
+    const activeCatalog = products.filter((p) => p.active);
+    const rows: Array<{
+      key: string;
+      name: string;
+      color?: string;
+      bundles: number;
+      qty: number;
+      unitType: string;
+      ordered: boolean;
+    }> = [];
+
+    const matchedItemIndices = new Set<number>();
+
+    for (const prod of activeCatalog) {
+      const matchingItems = order.items
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) => item.productId === prod.id || item.sku === prod.sku);
+
+      if (matchingItems.length > 0) {
+        let totalBundles = 0;
+        let totalQty = 0;
+        const colors: string[] = [];
+        for (const { item, idx } of matchingItems) {
+          matchedItemIndices.add(idx);
+          totalBundles += item.bundleQty ?? 0;
+          totalQty += item.qty;
+          if (item.color && !colors.includes(item.color)) colors.push(item.color);
+        }
+        rows.push({
+          key: prod.id,
+          name: prod.name,
+          color: colors.join(', '),
+          bundles: totalBundles,
+          qty: totalQty,
+          unitType: prod.unitType,
+          ordered: true,
+        });
+      } else {
+        rows.push({
+          key: prod.id,
+          name: prod.name,
+          bundles: 0,
+          qty: 0,
+          unitType: prod.unitType,
+          ordered: false,
+        });
+      }
+    }
+
+    // Any extra/custom ordered items that were not in activeCatalog
+    order.items.forEach((item, idx) => {
+      if (!matchedItemIndices.has(idx)) {
+        rows.push({
+          key: `custom-${idx}`,
+          name: item.name,
+          color: item.color,
+          bundles: item.bundleQty ?? 0,
+          qty: item.qty,
+          unitType: item.unitType,
+          ordered: true,
+        });
+      }
+    });
+
+    return rows;
+  }, [order, products]);
+
   if (!order) return null;
 
   const dueAmount = Math.max(0, order.netTotal - order.paidAmount);
   const isPaidStamp = order.paymentStatus === 'Paid' && dueAmount === 0;
+  const totalBundles = order.items.reduce((s, i) => s + (i.bundleQty ?? 0), 0);
+  const totalPieces = order.items.reduce((s, i) => s + i.qty, 0);
+
   const zoneLabel =
     order.deliveryZone === 'inside_dhaka'
       ? 'ঢাকার ভেতরে'
@@ -57,6 +141,64 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
 
   const platformLabel =
     order.platform === 'POS' ? 'ফ্যাক্টরি / কাউন্টার (POS)' : order.platform;
+
+  const stampTime = formatStampTimestamp(order.updatedAt || order.createdAt);
+
+  const renderSeal = (compact = false) => {
+    if (isPaidStamp) {
+      return (
+        <div
+          aria-label="PAID পরিশোধিত সীল"
+          className={`pointer-events-none select-none rounded-full border-[3px] border-red-700/90 bg-white/85 flex flex-col items-center justify-center text-red-700 -rotate-12 ${
+            compact ? 'w-24 h-24' : 'w-36 h-36 shadow-xs'
+          }`}
+        >
+          <div
+            className={`rounded-full border border-red-700/60 flex flex-col items-center justify-center px-2 text-center ${
+              compact ? 'w-[84px] h-[84px]' : 'w-[126px] h-[126px]'
+            }`}
+          >
+            <span className={`${compact ? 'text-[7px]' : 'text-[9px]'} font-bold tracking-tight text-red-700`}>
+              {settings.shopNameBn}
+            </span>
+            <span className={`${compact ? 'text-base' : 'text-2xl'} font-black tracking-widest leading-none mt-0.5 text-red-700`}>
+              PAID
+            </span>
+            <span className={`${compact ? 'text-[8px]' : 'text-[11px]'} font-bold mt-0.5 text-red-700`}>
+              পরিশোধিত
+            </span>
+            {!compact && <div className="w-24 border-t border-red-700/80 my-1" />}
+            <span className={`${compact ? 'text-[6.5px] mt-0.5' : 'text-[8px]'} font-mono font-bold text-red-700 leading-none`}>
+              {stampTime}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    // Classic Rectangular DUE Rubber Stamp Seal in Megal Accessories name
+    return (
+      <div
+        aria-label="DUE বাকি সীল"
+        className={`pointer-events-none select-none border-[3px] border-rose-700/90 rounded-md bg-white/90 text-rose-700 -rotate-6 flex flex-col items-center justify-center text-center ${
+          compact ? 'px-3 py-1.5' : 'px-5 py-2.5 shadow-xs'
+        }`}
+      >
+        <span className={`${compact ? 'text-[7px]' : 'text-[10px]'} font-bold tracking-wide text-rose-800`}>
+          {settings.shopNameBn}
+        </span>
+        <span className={`${compact ? 'text-base' : 'text-2xl'} font-black tracking-widest leading-tight text-rose-700`}>
+          DUE
+        </span>
+        <span className={`${compact ? 'text-[8px]' : 'text-xs'} font-bold text-rose-700`}>
+          {order.paymentStatus === 'Partial' ? 'আংশিক বাকি (DUE)' : 'বাকি (কন্ডিশন / ডিউ)'}
+        </span>
+        <span className={`${compact ? 'text-[6.5px]' : 'text-[8.5px]'} font-mono font-bold text-rose-700 border-t border-rose-700/50 mt-1 pt-0.5`}>
+          {stampTime}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -72,6 +214,18 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
             <button
               type="button"
+              onClick={() => setMode('challan')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
+                mode === 'challan'
+                  ? 'bg-white text-blue-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              ভ্যান / কুরিয়ার চালান
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('a4')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
                 mode === 'a4'
@@ -80,7 +234,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              A4 ডেলিভারি চালান
+              A4 ইনভয়েস (বিল)
             </button>
             <button
               type="button"
@@ -130,7 +284,210 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
 
         {/* Printable Sheet Preview */}
         <div className="p-4 sm:p-6 bg-slate-100 max-h-[80vh] overflow-y-auto flex justify-center">
-          {mode === 'a4' ? (
+          {mode === 'challan' ? (
+            /* Van Driver & Courier Delivery Challan */
+            <div
+              id="print-sheet"
+              className="print-a4 relative w-full max-w-[780px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4 gap-4">
+                <div className="flex items-start gap-3.5">
+                  <img
+                    src={LOGO_FULL_TRANSPARENT}
+                    alt="Megal Accessories"
+                    className="h-16 sm:h-20 w-auto object-contain shrink-0"
+                  />
+                  <div>
+                    <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-blue-950">
+                      {settings.shopNameBn} ({settings.shopName})
+                    </h1>
+                    <p className="text-xs font-semibold text-orange-700 mt-0.5">{settings.motto}</p>
+                    <p className="text-xs text-slate-700 mt-1">ঠিকানা: {settings.chawkAddress}</p>
+                    <p className="text-xs font-mono text-slate-800 mt-0.5">
+                      মোবাইল: {settings.phone} · ম্যানেজার: {settings.managerPhone}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <span className="inline-block px-3 py-1 bg-blue-950 text-white text-xs font-bold rounded">
+                    ডেলিভারি চালান (কুরিয়ার কপি)
+                  </span>
+                  <span className="font-mono text-lg font-bold text-slate-900 block mt-1.5">
+                    চালান নং: {order.orderCode}
+                  </span>
+                  <span className="text-xs text-slate-700 block mt-0.5">
+                    তারিখ: <span className="font-mono font-semibold">{formatDateTime(order.createdAt)}</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Customer Details Header (তারিখ, নাম, ফ্যাক্টরির নাম, জেলা, ঠিকানা, মোবাইল নাম্বার) */}
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm bg-slate-50/60 border border-slate-300 rounded-lg p-4">
+                <div>
+                  <span className="text-slate-500 text-xs block">তারিখ ও সময়</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {formatDateTime(order.createdAt)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-xs block">মোবাইল নাম্বার</span>
+                  <span className="font-mono font-bold text-slate-900 text-base">
+                    {order.customerPhone}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-xs block">ক্রেতার নাম</span>
+                  <span className="font-bold text-slate-900">{order.customerName}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 text-xs block">ফ্যাক্টরি / প্রতিষ্ঠানের নাম</span>
+                  <span className="font-bold text-slate-900">
+                    {order.factoryName || order.customerName}
+                  </span>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500 text-xs block">জেলা ও ঠিকানা</span>
+                  <span className="font-semibold text-slate-900">
+                    {order.district ? `জেলা: ${order.district} · ` : ''}
+                    {order.customerAddress}
+                  </span>
+                </div>
+              </div>
+
+              {/* Dashed Separator */}
+              <div className="my-4 border-t-2 border-dashed border-slate-500" />
+
+              {/* Item Table — 4 Standard Items + Any Extra Products */}
+              <table className="w-full text-sm border border-slate-400 border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b-2 border-slate-400 text-slate-900">
+                    <th className="py-2.5 px-3 border-r border-slate-300 w-12 text-center">নং</th>
+                    <th className="py-2.5 px-3 border-r border-slate-300 text-left">
+                      মালের বিবরণ (আইটেম নাম)
+                    </th>
+                    <th className="py-2.5 px-3 border-r border-slate-300 text-center w-44">
+                      বান্ডিল / বস্তা
+                    </th>
+                    <th className="py-2.5 px-3 text-right w-36">পরিমাণ (পিস)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {challanRows.map((row, idx) => (
+                    <tr
+                      key={row.key}
+                      className={`border-b border-slate-300 ${
+                        row.ordered ? 'bg-white font-semibold text-slate-900' : 'bg-slate-50/40 text-slate-500'
+                      }`}
+                    >
+                      <td className="py-3 px-3 border-r border-slate-300 text-center font-mono">
+                        {toBnDigits(idx + 1)}
+                      </td>
+                      <td className="py-3 px-3 border-r border-slate-300">
+                        <span className="block">{row.name}</span>
+                        {row.color && (
+                          <span className="text-[11px] font-normal text-slate-600">
+                            কালার: {row.color}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 border-r border-slate-300 text-center">
+                        {row.ordered && row.bundles > 0 ? (
+                          <span className="font-bold text-slate-900">
+                            {formatBundleLabel(row.bundles)}
+                          </span>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-base tabular-nums">
+                        {row.ordered ? (
+                          <span className="font-bold text-slate-900">
+                            {toBnDigits(row.qty)} পিস
+                          </span>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-100 border-t-2 border-slate-400 font-bold text-slate-900">
+                    <td colSpan={2} className="py-2.5 px-3 border-r border-slate-300 text-right">
+                      সর্বমোট ডেলিভারি মাল:
+                    </td>
+                    <td className="py-2.5 px-3 border-r border-slate-300 text-center">
+                      {totalBundles > 0 ? formatBundleLabel(totalBundles) : '—'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono text-base">
+                      {toBnDigits(totalPieces)} পিস
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+
+              {/* Dashed Separator */}
+              <div className="my-4 border-t-2 border-dashed border-slate-500" />
+
+              {/* Bottom Section: Transport Name + Megal PAID/DUE Seal */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                <div className="space-y-2.5 flex-1">
+                  <div className="p-3.5 border-2 border-slate-400 rounded-lg bg-slate-50">
+                    <span className="text-xs font-semibold text-slate-600 block">
+                      ট্রান্সপোর্ট / কুরিয়ারের নাম:
+                    </span>
+                    <span className="text-base font-bold text-blue-950 block mt-0.5">
+                      {order.transportName ||
+                        (order.deliveryZone === 'inside_dhaka'
+                          ? 'ফ্যাক্টরি নিজস্ব ভ্যান (ঢাকার ভেতরে)'
+                          : 'নির্ধারিত কুরিয়ার / ট্রান্সপোর্ট')}
+                    </span>
+                    {order.courierTrackingNo && (
+                      <span className="text-xs font-mono text-slate-700 block mt-0.5">
+                        রসিদ / বুকিং নং: {order.courierTrackingNo}
+                      </span>
+                    )}
+                  </div>
+
+                  {order.notes && (
+                    <p className="text-xs text-slate-700">
+                      <strong>নোট:</strong> {order.notes}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-slate-500">
+                    ভ্যান ড্রাইভারের কপি — কুরিয়ারে/ট্রান্সপোর্টে মাল বুকিং করার পর স্বাক্ষরসহ অফিসে জমা দিন।
+                  </p>
+                </div>
+
+                {/* Megal Accessories Official PAID / DUE Seal */}
+                <div className="shrink-0 flex flex-col items-center justify-center min-w-[170px]">
+                  {renderSeal(false)}
+                </div>
+              </div>
+
+              {/* Signatures */}
+              <div className="mt-14 pt-4 grid grid-cols-3 gap-6 text-xs text-slate-700">
+                <div>
+                  <div className="border-t border-slate-500 pt-1.5 font-semibold">
+                    ভ্যান ড্রাইভারের স্বাক্ষর
+                  </div>
+                </div>
+                <div className="text-center">
+                  <div className="border-t border-slate-500 pt-1.5 font-semibold">
+                    কুরিয়ার / ক্রেতার স্বাক্ষর
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="border-t border-slate-500 pt-1.5 font-semibold">
+                    ম্যানেজার স্বাক্ষর ({settings.shopNameBn})
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : mode === 'a4' ? (
+            /* A4 Full Financial Invoice */
             <div
               id="print-sheet"
               className="print-a4 relative w-full max-w-[800px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
@@ -147,21 +504,17 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                     <h1 className="text-lg sm:text-xl font-bold tracking-tight text-blue-950">
                       {settings.shopName} ({settings.shopNameBn})
                     </h1>
-                    <p className="text-xs font-semibold text-orange-700 mt-0.5">
-                      {settings.motto}
-                    </p>
-                    <p className="text-xs text-slate-700 mt-1">
-                      ঠিকানা: {settings.chawkAddress}
-                    </p>
+                    <p className="text-xs font-semibold text-orange-700 mt-0.5">{settings.motto}</p>
+                    <p className="text-xs text-slate-700 mt-1">ঠিকানা: {settings.chawkAddress}</p>
                     <p className="text-xs font-mono text-slate-800 mt-0.5">
-                      মোবাইল: {settings.phone} · bKash/Nagad: {settings.bkashNumber}
+                      মোবাইল: {settings.phone} · ম্যানেজার: {settings.managerPhone}
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-blue-900 block">
-                    INVOICE / ডেলিভারি চালান
+                    INVOICE / ক্যাশ ও বাকি মেমো
                   </span>
                   <span className="font-mono text-lg font-bold text-slate-900 block mt-0.5">
                     {order.orderCode}
@@ -177,19 +530,25 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5 text-xs">
                 <div className="border border-slate-300 rounded-lg p-3.5 bg-slate-50/40 space-y-1">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 border-b border-slate-200 pb-1 mb-1.5">
-                    বিল ও ডেলিভারি ঠিকানা (CUSTOMER)
+                    ক্রেতা ও ফ্যাক্টরির তথ্য (CUSTOMER)
                   </div>
                   <p className="font-bold text-sm text-slate-900">নাম: {order.customerName}</p>
+                  {order.factoryName && (
+                    <p className="font-semibold text-slate-800">ফ্যাক্টরি/প্রতিষ্ঠান: {order.factoryName}</p>
+                  )}
                   <p className="text-slate-800">
-                    ফোন: <span className="font-mono font-semibold">{order.customerPhone}</span>
+                    মোবাইল: <span className="font-mono font-semibold">{order.customerPhone}</span>
                   </p>
-                  <p className="text-slate-700">ঠিকানা: {order.customerAddress}</p>
+                  <p className="text-slate-700">
+                    {order.district ? `জেলা: ${order.district} · ` : ''}
+                    ঠিকানা: {order.customerAddress}
+                  </p>
                   <p className="text-slate-600">ডেলিভারি জোন: {zoneLabel}</p>
                 </div>
 
                 <div className="border border-slate-300 rounded-lg p-3.5 bg-slate-50/40 space-y-1">
                   <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 border-b border-slate-200 pb-1 mb-1.5">
-                    অর্ডার ও ডেলিভারি তথ্য (ORDER INFO)
+                    অর্ডার ও পেমেন্ট তথ্য (ORDER INFO)
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-600">অবস্থা (Status):</span>
@@ -218,7 +577,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                       <span className="font-bold text-emerald-800">Paid (পরিশোধিত)</span>
                     ) : (
                       <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[11px]">
-                        {order.paymentStatus === 'Partial' ? 'Partial (আংশিক)' : 'Due (বাকি)'}
+                        {order.paymentStatus === 'Partial' ? 'Partial (আংশিক বাকি)' : 'Due (বাকি)'}
                       </span>
                     )}
                   </div>
@@ -251,7 +610,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                   <tr className="bg-slate-100 border-b border-slate-300 text-left text-slate-800">
                     <th className="py-2.5 px-2.5 border-r border-slate-200 w-10">#</th>
                     <th className="py-2.5 px-2.5 border-r border-slate-200">পণ্যের বিবরণ</th>
-                    <th className="py-2.5 px-2.5 border-r border-slate-200">সাইজ / কালার</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-200">বান্ডিল / সাইজ</th>
                     <th className="py-2.5 px-2.5 border-r border-slate-200 text-right">পরিমাণ</th>
                     <th className="py-2.5 px-2.5 border-r border-slate-200 text-right">দর (রেট)</th>
                     <th className="py-2.5 px-2.5 text-right">মোট</th>
@@ -265,13 +624,17 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                       </td>
                       <td className="py-2.5 px-2.5 border-r border-slate-200">
                         <span className="font-semibold text-slate-900 block">{item.name}</span>
-                        <span className="font-mono text-[10px] text-slate-500">{item.sku}</span>
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {item.sku} · {item.color}
+                        </span>
                       </td>
                       <td className="py-2.5 px-2.5 border-r border-slate-200 text-slate-700">
-                        {item.size} · {item.color}
+                        {item.bundleQty && item.bundleQty > 0
+                          ? formatBundleLabel(item.bundleQty)
+                          : item.size}
                       </td>
                       <td className="py-2.5 px-2.5 border-r border-slate-200 text-right font-mono tabular-nums">
-                        {item.qty} {item.unitType}
+                        {item.qty} পিস
                       </td>
                       <td className="py-2.5 px-2.5 border-r border-slate-200 text-right font-mono tabular-nums">
                         {formatBDT(item.unitPrice)}
@@ -284,7 +647,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                 </tbody>
               </table>
 
-              {/* Bottom 2-Column Split: QR Tracking + Terms | Totals + Round PAID Stamp */}
+              {/* Bottom 2-Column Split: QR Tracking + Terms | Totals + PAID/DUE Seal */}
               <div className="mt-6 grid grid-cols-1 sm:grid-cols-12 gap-6 items-start relative">
                 <div className="sm:col-span-6 space-y-3 text-xs">
                   {qrDataUrl && (
@@ -319,29 +682,10 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                 </div>
 
                 <div className="sm:col-span-6 relative flex flex-col items-end">
-                  {/* Round Red PAID Rubber Stamp Seal (only when Paid & dueAmount === 0) */}
-                  {isPaidStamp && (
-                    <div
-                      aria-label="PAID পরিশোধিত সীল"
-                      className="pointer-events-none select-none absolute -left-4 sm:-left-10 -top-4 z-10 w-36 h-36 rounded-full border-[3.5px] border-red-700/90 bg-white/75 flex flex-col items-center justify-center text-red-700 shadow-xs -rotate-12"
-                    >
-                      <div className="w-[126px] h-[126px] rounded-full border border-red-700/60 flex flex-col items-center justify-center px-2 text-center">
-                        <span className="text-[9px] font-bold tracking-tight text-red-700">
-                          {settings.shopNameBn}
-                        </span>
-                        <span className="text-2xl font-black tracking-widest leading-none mt-0.5 text-red-700">
-                          PAID
-                        </span>
-                        <span className="text-[11px] font-bold mt-0.5 text-red-700">
-                          পরিশোধিত
-                        </span>
-                        <div className="w-24 border-t border-red-700/80 my-1" />
-                        <span className="text-[8px] font-mono font-bold text-red-700 leading-none">
-                          {formatStampTimestamp(order.updatedAt || order.createdAt)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  {/* Megal PAID or DUE Stamp */}
+                  <div className="pointer-events-none select-none absolute -left-4 sm:-left-10 -top-4 z-10">
+                    {renderSeal(false)}
+                  </div>
 
                   <div className="w-full max-w-xs border border-slate-300 rounded-lg p-3.5 space-y-1.5 text-xs bg-slate-50/50">
                     <div className="flex justify-between">
@@ -356,10 +700,12 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                         </span>
                       </div>
                     )}
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">ডেলিভারি / ট্রান্সপোর্ট ভাড়া</span>
-                      <span className="font-mono tabular-nums">{formatBDT(order.deliveryFee)}</span>
-                    </div>
+                    {order.deliveryFee > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">ডেলিভারি / ট্রান্সপোর্ট ভাড়া</span>
+                        <span className="font-mono tabular-nums">{formatBDT(order.deliveryFee)}</span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-sm font-bold border-t border-slate-900 pt-1.5">
                       <span>সর্বমোট বিল (Net Total)</span>
                       <span className="font-mono tabular-nums">{formatBDT(order.netTotal)}</span>
@@ -419,10 +765,14 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                   <span>চালান: {order.orderCode}</span>
                   <span>{order.platform}</span>
                 </div>
-                <div>তারিখ ও সময়: {formatDateTime(order.createdAt)}</div>
+                <div>তারিখ: {formatDateTime(order.createdAt)}</div>
                 <div>নাম: {order.customerName}</div>
+                {order.factoryName && <div>ফ্যাক্টরি: {order.factoryName}</div>}
                 <div>ফোন: {order.customerPhone}</div>
-                <div>ঠিকানা: {order.customerAddress}</div>
+                <div>
+                  ঠিকানা: {order.district ? `${order.district}, ` : ''}
+                  {order.customerAddress}
+                </div>
                 {order.transportName && <div>ট্রান্সপোর্ট: {order.transportName}</div>}
                 <div>
                   পেমেন্ট: {order.paymentMethod}
@@ -440,7 +790,10 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                 {order.items.map((item, idx) => (
                   <div key={idx} className="space-y-0.5">
                     <div className="font-semibold">
-                      {item.name} ({item.color})
+                      {item.name}
+                      {item.bundleQty && item.bundleQty > 0
+                        ? ` (${item.bundleQty} বান্ডিল)`
+                        : ''}
                     </div>
                     <div className="flex justify-between text-[10px] tabular-nums">
                       <span>
@@ -463,10 +816,12 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                     <span>-{formatBDT(order.discountTotal)}</span>
                   </div>
                 )}
-                <div className="flex justify-between">
-                  <span>ডেলিভারি:</span>
-                  <span>{formatBDT(order.deliveryFee)}</span>
-                </div>
+                {order.deliveryFee > 0 && (
+                  <div className="flex justify-between">
+                    <span>ডেলিভারি:</span>
+                    <span>{formatBDT(order.deliveryFee)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-bold text-xs pt-1 border-t border-slate-400">
                   <span>সর্বমোট বিল:</span>
                   <span>{formatBDT(order.netTotal)}</span>
@@ -481,16 +836,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({ order, onC
                 </div>
               </div>
 
-              {isPaidStamp && (
-                <div className="my-2.5 flex justify-center">
-                  <div className="w-24 h-24 rounded-full border-2 border-red-700 flex flex-col items-center justify-center text-red-700 -rotate-12 text-center">
-                    <span className="text-[7px] font-bold">{settings.shopNameBn}</span>
-                    <span className="text-base font-black leading-none">PAID</span>
-                    <span className="text-[8px] font-bold">পরিশোধিত</span>
-                    <span className="text-[7px] mt-0.5">{formatStampTimestamp(order.createdAt)}</span>
-                  </div>
-                </div>
-              )}
+              <div className="my-2.5 flex justify-center">{renderSeal(true)}</div>
 
               <div className="pt-2 text-center space-y-2">
                 {qrDataUrl && (

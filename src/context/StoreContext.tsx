@@ -188,6 +188,8 @@ function loadInitialState(): PersistedState {
 
 export interface PlaceOrderInput {
   customerName: string;
+  factoryName?: string;
+  district?: string;
   customerPhone: string;
   customerAddress: string;
   deliveryZone: DeliveryZone;
@@ -500,16 +502,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const todayStr = nowIso.slice(0, 10);
       const ym = `${new Date().getFullYear().toString().slice(-2)}${String(new Date().getMonth() + 1).padStart(2, '0')}`;
       const orderCode = `MGL-${ym}-${Math.floor(1000 + Math.random() * 9000)}`;
-      const paidAmount = input.paidAmount ?? (input.paymentStatus === 'Paid' ? netTotal : 0);
+      const rawPaid =
+        input.paidAmount !== undefined
+          ? Math.max(0, input.paidAmount)
+          : input.paymentStatus === 'Paid'
+            ? netTotal
+            : 0;
+      const paidAmount = Math.min(netTotal, rawPaid);
       const dueAmount = Math.max(0, netTotal - paidAmount);
-      const paymentStatus =
-        input.paymentStatus ??
-        (paidAmount >= netTotal ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Due');
+      const paymentStatus: 'Paid' | 'Partial' | 'Due' =
+        paidAmount >= netTotal && netTotal > 0
+          ? 'Paid'
+          : paidAmount > 0
+            ? 'Partial'
+            : 'Due';
 
       const newOrder: Order = {
         id: `ord-${Date.now()}`,
         orderCode,
         customerName: input.customerName.trim(),
+        factoryName: input.factoryName?.trim() || undefined,
+        district: input.district?.trim() || undefined,
         customerPhone: input.customerPhone.trim(),
         customerAddress: input.customerAddress.trim(),
         deliveryZone: input.deliveryZone,
@@ -588,6 +601,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ? {
                   ...c,
                   name: input.customerName.trim(),
+                  factoryName: input.factoryName?.trim() || c.factoryName,
+                  district: input.district?.trim() || c.district,
                   address: input.customerAddress.trim(),
                   defaultZone: input.deliveryZone,
                   totalOrders: c.totalOrders + 1,
@@ -602,6 +617,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             {
               id: custId,
               name: input.customerName.trim(),
+              factoryName: input.factoryName?.trim() || undefined,
+              district: input.district?.trim() || undefined,
               phone: input.customerPhone.trim(),
               address: input.customerAddress.trim(),
               defaultZone: input.deliveryZone,

@@ -10,9 +10,9 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { BD_BANKS } from '../../data/seedData';
+import { BD_BANKS, BD_DISTRICTS } from '../../data/seedData';
 import type { DeliveryZone, Order, OrderItem, PaymentMethod } from '../../types';
-import { formatBDT, trackMarketingEvent } from '../../utils/format';
+import { formatBDT, isValidBdPhone, normalizeBdPhone, trackMarketingEvent } from '../../utils/format';
 import { ProductImage } from './ProductImage';
 
 interface CartDrawerProps {
@@ -35,10 +35,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
   } = useStore();
 
   const [customerName, setCustomerName] = useState('');
+  const [factoryName, setFactoryName] = useState('');
+  const [district, setDistrict] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('transport');
+  const [transportName, setTransportName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  const [bankSearch, setBankSearch] = useState('');
   const [bankName, setBankName] = useState(BD_BANKS[0]);
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
@@ -118,18 +122,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
   };
 
   const handleCustomerLookup = () => {
-    if (!customerPhone.trim()) {
+    const normalized = normalizeBdPhone(customerPhone);
+    if (!normalized) {
       setAccountStatus('অটো-ফিল করতে মোবাইল নাম্বার লিখুন।');
       return;
     }
     const cust = customerSignInOrRegister(
-      customerPhone.trim(),
+      normalized,
       customerName.trim() || undefined,
       customerAddress.trim() || undefined,
       lookupPin.trim() || undefined
     );
     if (cust) {
       setCustomerName(cust.name);
+      if (cust.factoryName) setFactoryName(cust.factoryName);
+      if (cust.district) setDistrict(cust.district);
       setCustomerAddress(cust.address);
       setDeliveryZone(cust.defaultZone);
       setAccountStatus(
@@ -138,7 +145,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
           : `প্রোফাইল পাওয়া গেছে: ${cust.name}`
       );
     } else {
-      setAccountStatus('এই নাম্বারে সেভ করা তথ্য নেই — নিচে নাম ও ঠিকানা লিখুন।');
+      setAccountStatus('এই নাম্বারে সেভ করা তথ্য নেই — নিচে নাম, ফ্যাক্টরি, জেলা ও ঠিকানা লিখুন।');
     }
   };
 
@@ -146,14 +153,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
     e.preventDefault();
     setSubmitError('');
     if (!resolvedLines.length) return;
-    if (!customerName.trim() || !customerPhone.trim() || !customerAddress.trim()) {
-      setSubmitError('দয়া করে আপনার নাম, মোবাইল নাম্বার এবং সম্পূর্ণ ঠিকানা লিখুন।');
+    const normalizedPhone = normalizeBdPhone(customerPhone);
+    if (!isValidBdPhone(normalizedPhone)) {
+      setSubmitError('সঠিক ১১ সংখ্যার বাংলাদেশী মোবাইল নাম্বার দিন (013, 014, 015, 016, 017, 018, 019)।');
+      return;
+    }
+    if (!customerName.trim() || !factoryName.trim() || !district.trim() || !customerAddress.trim()) {
+      setSubmitError('দয়া করে আপনার নাম, ফ্যাক্টরির নাম, জেলা এবং সম্পূর্ণ ঠিকানা লিখুন।');
       return;
     }
     const isMfs =
       paymentMethod === 'bKash' || paymentMethod === 'Nagad' || paymentMethod === 'Rocket';
-    if (isMfs && (!senderNumber.trim() || !trxId.trim())) {
-      setSubmitError(`${paymentMethod} প্রেরকের মোবাইল নাম্বার এবং TrxID লিখুন।`);
+    if (isMfs && (!isValidBdPhone(senderNumber) || !trxId.trim())) {
+      setSubmitError(`${paymentMethod} প্রেরকের সঠিক মোবাইল নাম্বার এবং TrxID লিখুন।`);
       return;
     }
 
@@ -165,6 +177,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
       size: r.product.capacitySize,
       color: r.line.color,
       unitType: r.product.unitType,
+      bundleQty: r.line.qty >= 20 && r.line.qty % 20 === 0 ? r.line.qty / 20 : undefined,
       qty: r.line.qty,
       unitPrice: r.unitPrice,
       discountAmount: 0,
@@ -174,15 +187,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
 
     const result = await placeOrder({
       customerName: customerName.trim(),
-      customerPhone: customerPhone.trim(),
+      factoryName: factoryName.trim(),
+      district: district.trim(),
+      customerPhone: normalizedPhone,
       customerAddress: customerAddress.trim(),
       deliveryZone,
+      transportName: transportName.trim() || undefined,
       platform: 'Storefront',
       paymentMethod,
       paymentStatus: paymentMethod === 'COD' ? 'Due' : 'Paid',
       paidAmount: paymentMethod === 'COD' ? 0 : netTotal,
       bankName: paymentMethod === 'Bank' ? bankName : undefined,
-      senderNumber: isMfs ? senderNumber.trim() : undefined,
+      senderNumber: isMfs ? normalizeBdPhone(senderNumber) : undefined,
       trxId: trxId.trim() || undefined,
       couponCode: appliedCouponCode || undefined,
       deliveryFee,
@@ -445,7 +461,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                 <input
                   type="tel"
                   required
-                  placeholder="মোবাইল (যেমন: 01712345678)"
+                  placeholder="মোবাইল * (017 / 018 / 019 / 015 / 013 / 014)"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   className="h-10 px-3 text-xs border border-slate-300 rounded-lg font-mono focus:outline-none focus:border-blue-900"
@@ -459,19 +475,52 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                 />
               </div>
 
-              <input
-                type="text"
-                required
-                placeholder="আপনার নাম / প্রতিষ্ঠানের নাম"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="আপনার নাম *"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="ফ্যাক্টরি / প্রতিষ্ঠানের নাম *"
+                  value={factoryName}
+                  onChange={(e) => setFactoryName(e.target.value)}
+                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  required
+                  value={district}
+                  onChange={(e) => setDistrict(e.target.value)}
+                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
+                >
+                  <option value="">জেলা নির্বাচন করুন *</option>
+                  {BD_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="পছন্দের ট্রান্সপোর্ট / কুরিয়ার"
+                  value={transportName}
+                  onChange={(e) => setTransportName(e.target.value)}
+                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                />
+              </div>
 
               <textarea
                 required
                 rows={2}
-                placeholder="ডেলিভারির সম্পূর্ণ ঠিকানা (দোকান/বাড়ি, বাজার, থানা, জেলা)"
+                placeholder="ডেলিভারির সম্পূর্ণ ঠিকানা * (দোকান/বাড়ি, বাজার, থানা)"
                 value={customerAddress}
                 onChange={(e) => setCustomerAddress(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
@@ -542,12 +591,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                     <label className="block text-xs font-medium text-slate-700">
                       কোন ব্যাংকের মাধ্যমে পেমেন্ট করবেন:
                     </label>
+                    <input
+                      type="text"
+                      placeholder="ব্যাংকের নাম খুঁজুন (যেমন: Islami, DBBL, BRAC, City...)"
+                      value={bankSearch}
+                      onChange={(e) => {
+                        setBankSearch(e.target.value);
+                        const q = e.target.value.trim().toLowerCase();
+                        const match = BD_BANKS.find((b) => b.toLowerCase().includes(q));
+                        if (match) setBankName(match);
+                      }}
+                      className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded-md bg-white"
+                    />
                     <select
                       value={bankName}
                       onChange={(e) => setBankName(e.target.value)}
                       className="w-full h-9 px-2.5 text-xs border border-slate-300 rounded-md bg-white"
                     >
-                      {BD_BANKS.map((b) => (
+                      {BD_BANKS.filter(
+                        (b) => !bankSearch.trim() || b.toLowerCase().includes(bankSearch.trim().toLowerCase())
+                      ).map((b) => (
                         <option key={b} value={b}>
                           {b}
                         </option>

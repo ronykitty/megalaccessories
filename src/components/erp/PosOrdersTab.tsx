@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  FileText,
   MessageSquareText,
   Printer,
   Search,
@@ -11,7 +14,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { BD_BANKS } from '../../data/seedData';
+import { BD_BANKS, BD_DISTRICTS } from '../../data/seedData';
 import type {
   DeliveryZone,
   Order,
@@ -21,8 +24,8 @@ import type {
   PaymentMethod,
   Product,
 } from '../../types';
-import { formatBDT, formatDateTime } from '../../utils/format';
-import { PrintVoucherModal } from './PrintVoucherModal';
+import { formatBDT, formatDateTime, isValidBdPhone, normalizeBdPhone, toEnDigits } from '../../utils/format';
+import { PrintVoucherModal, type PrintVoucherMode } from './PrintVoucherModal';
 
 interface PosLine {
   productId: string;
@@ -31,9 +34,9 @@ interface PosLine {
   size: string;
   color: string;
   unitType: Product['unitType'];
+  bundleInput: string;
   qtyInput: string;
   priceInput: string;
-  discountMode: 'flat' | 'percent';
   discountInput: string;
   unitCost: number;
 }
@@ -63,16 +66,28 @@ export const PosOrdersTab: React.FC = () => {
     archiveAndDeleteRecord,
   } = useStore();
 
+  const canDelete = authUser?.role === 'super_admin' || Boolean(authUser?.permissions?.canDelete);
+
   const [subTab, setSubTab] = useState<'pos' | 'orders'>('pos');
   const [posSearch, setPosSearch] = useState('');
   const [posCart, setPosCart] = useState<PosLine[]>([]);
+  const [showAiBox, setShowAiBox] = useState(false);
+  const [showExtraCharges, setShowExtraCharges] = useState(false);
+
+  // Mandatory Customer Fields
   const [custPhone, setCustPhone] = useState('');
   const [custName, setCustName] = useState('');
+  const [factoryName, setFactoryName] = useState('');
+  const [district, setDistrict] = useState('');
   const [custAddress, setCustAddress] = useState('');
+
+  // Logistics & Payment
   const [zone, setZone] = useState<DeliveryZone>('transport');
   const [transportName, setTransportName] = useState('');
   const [platform, setPlatform] = useState<OrderPlatform>('POS');
+  const [payMode, setPayMode] = useState<'paid' | 'due' | 'partial'>('paid');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('Cash');
+  const [bankSearch, setBankSearch] = useState('');
   const [bankName, setBankName] = useState(BD_BANKS[0]);
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
@@ -92,6 +107,7 @@ export const PosOrdersTab: React.FC = () => {
   const [orderSearch, setOrderSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [printOrder, setPrintOrder] = useState<Order | null>(null);
+  const [printInitialMode, setPrintInitialMode] = useState<PrintVoucherMode>('challan');
   const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
   const [courierDraftId, setCourierDraftId] = useState<string | null>(null);
   const [courierCodeInput, setCourierCodeInput] = useState('');
@@ -110,14 +126,21 @@ export const PosOrdersTab: React.FC = () => {
     );
   }, [posSearch, products]);
 
+  const filteredBanks = useMemo(() => {
+    const q = bankSearch.trim().toLowerCase();
+    if (!q) return BD_BANKS;
+    const matches = BD_BANKS.filter((b) => b.toLowerCase().includes(q));
+    return matches.length > 0 ? matches : BD_BANKS;
+  }, [bankSearch]);
+
   const addPosLine = (p: Product, color?: string) => {
     const chosenColor = color || p.colors[0] || 'Standard';
     setPosCart((prev) => {
       const idx = prev.findIndex((l) => l.productId === p.id && l.color === chosenColor);
       if (idx >= 0) {
         const next = [...prev];
-        const currentQty = Math.max(0, Number(next[idx].qtyInput) || 0);
-        next[idx] = { ...next[idx], qtyInput: String(currentQty + 1) };
+        const currentQty = Math.max(0, Number(toEnDigits(next[idx].qtyInput)) || 0);
+        next[idx] = { ...next[idx], qtyInput: String(currentQty + 20) };
         return next;
       }
       return [
@@ -129,9 +152,9 @@ export const PosOrdersTab: React.FC = () => {
           size: p.capacitySize,
           color: chosenColor,
           unitType: p.unitType,
+          bundleInput: '',
           qtyInput: '',
           priceInput: String(p.retailPrice),
-          discountMode: 'flat',
           discountInput: '',
           unitCost: p.purchaseCost,
         },
@@ -140,13 +163,14 @@ export const PosOrdersTab: React.FC = () => {
   };
 
   const getLineNums = (line: PosLine) => {
-    const qty = Math.max(0, Number(line.qtyInput) || 0);
-    const unitPrice = Math.max(0, Number(line.priceInput) || 0);
-    const discVal = Math.max(0, Number(line.discountInput) || 0);
+    const bundleQty = Math.max(0, Math.floor(Number(toEnDigits(line.bundleInput)) || 0));
+    const qty = Math.max(0, Math.floor(Number(toEnDigits(line.qtyInput)) || 0));
+    const unitPrice = Math.max(0, Number(toEnDigits(line.priceInput)) || 0);
+    const discVal = Math.max(0, Number(toEnDigits(line.discountInput)) || 0);
     const gross = unitPrice * qty;
-    const disc = line.discountMode === 'percent' ? Math.round((gross * discVal) / 100) : discVal;
-    const discountAmount = Math.min(gross, Math.max(0, disc));
+    const discountAmount = Math.min(gross, discVal);
     return {
+      bundleQty,
       qty,
       unitPrice,
       discountAmount,
@@ -164,16 +188,27 @@ export const PosOrdersTab: React.FC = () => {
         ? Math.round((posSubtotal * activeCoupon.value) / 100)
         : activeCoupon.value
       : 0;
-  const extraDeliveryFee = Math.max(0, Number(extraDeliveryFeeInput) || 0);
+  const extraDeliveryFee = Math.max(0, Number(toEnDigits(extraDeliveryFeeInput)) || 0);
   const posNetTotal = Math.max(0, posSubtotal - couponDisc + extraDeliveryFee);
 
-  const handlePhoneAutofill = (phoneVal: string) => {
-    setCustPhone(phoneVal);
-    const clean = phoneVal.replace(/\s+/g, '');
+  const computedPaidAmount = useMemo(() => {
+    if (payMode === 'paid') return posNetTotal;
+    if (payMode === 'due') return 0;
+    const typed = Math.max(0, Number(toEnDigits(paidInput)) || 0);
+    return Math.min(posNetTotal, typed);
+  }, [payMode, paidInput, posNetTotal]);
+
+  const computedDueAmount = Math.max(0, posNetTotal - computedPaidAmount);
+
+  const handlePhoneAutofill = (rawVal: string) => {
+    setCustPhone(rawVal);
+    const clean = normalizeBdPhone(rawVal);
     if (clean.length >= 6) {
-      const found = customers.find((c) => c.phone.replace(/\s+/g, '') === clean);
+      const found = customers.find((c) => normalizeBdPhone(c.phone) === clean);
       if (found) {
         setCustName(found.name);
+        if (found.factoryName) setFactoryName(found.factoryName);
+        if (found.district) setDistrict(found.district);
         setCustAddress(found.address);
         setZone(found.defaultZone);
       }
@@ -182,7 +217,6 @@ export const PosOrdersTab: React.FC = () => {
 
   const handleZoneChange = (newZone: DeliveryZone) => {
     setZone(newZone);
-    // Keep delivery fee 0 unless settings explicitly configured a non-zero custom fee
     const fee =
       newZone === 'inside_dhaka'
         ? settings.insideDhakaFee
@@ -219,7 +253,7 @@ export const PosOrdersTab: React.FC = () => {
         setExtractMessage(data.error ?? 'অর্ডার তথ্য বিশ্লেষণ করা যায়নি।');
       } else {
         if (data.customerName) setCustName(String(data.customerName));
-        if (data.phone) setCustPhone(String(data.phone));
+        if (data.phone) setCustPhone(normalizeBdPhone(String(data.phone)));
         if (data.address) setCustAddress(String(data.address));
         if (
           data.deliveryZone === 'inside_dhaka' ||
@@ -229,7 +263,7 @@ export const PosOrdersTab: React.FC = () => {
           handleZoneChange(data.deliveryZone);
         }
         if (data.notes) setPosNote(String(data.notes));
-        setPlatform('Facebook');
+        setPlatform('WhatsApp');
 
         if (Array.isArray(data.items) && data.items.length > 0) {
           const nextLines: PosLine[] = [];
@@ -249,9 +283,9 @@ export const PosOrdersTab: React.FC = () => {
                 size: prod.capacitySize,
                 color: item.color || prod.colors[0] || 'Standard',
                 unitType: prod.unitType,
+                bundleInput: qty >= 20 && qty % 20 === 0 ? String(qty / 20) : '',
                 qtyInput: String(qty),
                 priceInput: String(price),
-                discountMode: 'flat',
                 discountInput: '',
                 unitCost: prod.purchaseCost,
               });
@@ -261,7 +295,7 @@ export const PosOrdersTab: React.FC = () => {
             setPosCart(nextLines);
           }
         }
-        setExtractMessage('মেসেজ থেকে ক্রেতার তথ্য ও পণ্য কার্টে যুক্ত হয়েছে।');
+        setExtractMessage('মেসেজ থেকে তথ্য যুক্ত হয়েছে — অনুগ্রহ করে নাম, ফ্যাক্টরি, জেলা ও নাম্বার চেক করুন।');
       }
     } catch (err) {
       setExtractMessage(err instanceof Error ? err.message : 'নেটওয়ার্ক ত্রুটি।');
@@ -273,18 +307,50 @@ export const PosOrdersTab: React.FC = () => {
   const handlePosSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPosError('');
+
     if (!posCart.length) {
       setPosError('অন্তত একটি প্রোডাক্ট সিলেক্ট করুন।');
       return;
     }
-    const invalidLine = posCart.find((l) => (Number(l.qtyInput) || 0) <= 0);
+
+    const invalidLine = posCart.find((l) => (Number(toEnDigits(l.qtyInput)) || 0) <= 0);
     if (invalidLine) {
-      setPosError(`"${invalidLine.name}"-এর পরিমাণ (Qty) লিখুন।`);
+      setPosError(`"${invalidLine.name}"-এর পরিমাণ (পিস) লিখুন।`);
+      return;
+    }
+
+    const normalizedPhone = normalizeBdPhone(custPhone);
+    if (!isValidBdPhone(normalizedPhone)) {
+      setPosError(
+        'সঠিক ১১ সংখ্যার বাংলাদেশী মোবাইল নাম্বার দিন (যেমন: 017, 018, 019, 015, 013, 014, 016 দিয়ে শুরু)।'
+      );
+      return;
+    }
+
+    if (!custName.trim()) {
+      setPosError('ক্রেতার নাম লেখা বাধ্যতামূলক।');
+      return;
+    }
+    if (!factoryName.trim()) {
+      setPosError('ফ্যাক্টরি / দোকানের নাম লেখা বাধ্যতামূলক।');
+      return;
+    }
+    if (!district.trim()) {
+      setPosError('জেলা নির্বাচন করা বাধ্যতামূলক।');
+      return;
+    }
+    if (!custAddress.trim()) {
+      setPosError('সম্পূর্ণ ঠিকানা লেখা বাধ্যতামূলক।');
+      return;
+    }
+
+    if (payMode === 'partial' && computedPaidAmount <= 0) {
+      setPosError('আংশিক জমার ক্ষেত্রে জমার পরিমাণ লিখুন অথবা "ডিউ / বাকি" অপশন বেছে নিন।');
       return;
     }
 
     const items: OrderItem[] = posCart.map((l) => {
-      const { qty, unitPrice, discountAmount, lineTotal } = getLineNums(l);
+      const { bundleQty, qty, unitPrice, discountAmount, lineTotal } = getLineNums(l);
       return {
         productId: l.productId,
         sku: l.sku,
@@ -292,6 +358,7 @@ export const PosOrdersTab: React.FC = () => {
         size: l.size,
         color: l.color,
         unitType: l.unitType,
+        bundleQty: bundleQty > 0 ? bundleQty : undefined,
         qty,
         unitPrice,
         discountAmount,
@@ -300,15 +367,18 @@ export const PosOrdersTab: React.FC = () => {
       };
     });
 
-    const paidNum = paidInput === '' ? posNetTotal : Math.max(0, Number(paidInput) || 0);
-    const payStatus = paidNum >= posNetTotal ? 'Paid' : paidNum > 0 ? 'Partial' : 'Due';
+    const paidNum = computedPaidAmount;
+    const payStatus: 'Paid' | 'Partial' | 'Due' =
+      paidNum >= posNetTotal && posNetTotal > 0 ? 'Paid' : paidNum > 0 ? 'Partial' : 'Due';
     const isBankMethod = payMethod === 'Bank' || payMethod === 'Cheque';
     const isMfsMethod = payMethod === 'bKash' || payMethod === 'Nagad' || payMethod === 'Rocket';
 
     const res = await placeOrder({
-      customerName: custName.trim() || 'ক্যাশ ক্রেতা',
-      customerPhone: custPhone.trim() || '01700000000',
-      customerAddress: custAddress.trim() || 'ফ্যাক্টরি / কাউন্টার ডেলিভারি',
+      customerName: custName.trim(),
+      factoryName: factoryName.trim(),
+      district: district.trim(),
+      customerPhone: normalizedPhone,
+      customerAddress: custAddress.trim(),
       deliveryZone: zone,
       transportName: transportName.trim() || undefined,
       platform,
@@ -316,7 +386,7 @@ export const PosOrdersTab: React.FC = () => {
       paymentStatus: payStatus,
       paidAmount: paidNum,
       bankName: isBankMethod ? bankName : undefined,
-      senderNumber: isMfsMethod ? senderNumber.trim() || undefined : undefined,
+      senderNumber: isMfsMethod ? normalizeBdPhone(senderNumber) || senderNumber.trim() || undefined : undefined,
       trxId: isMfsMethod || isBankMethod ? trxId.trim() || undefined : undefined,
       couponCode: activeCoupon?.code,
       deliveryFee: extraDeliveryFee,
@@ -334,9 +404,12 @@ export const PosOrdersTab: React.FC = () => {
     setPosSuccessOrder(res.order);
     setPosCart([]);
     setCustName('');
+    setFactoryName('');
+    setDistrict('');
     setCustPhone('');
     setCustAddress('');
     setPaidInput('');
+    setPayMode('paid');
     setSenderNumber('');
     setTrxId('');
     setExtraDeliveryFeeInput('');
@@ -353,6 +426,8 @@ export const PosOrdersTab: React.FC = () => {
       return (
         o.orderCode.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
+        (o.factoryName ?? '').toLowerCase().includes(q) ||
+        (o.district ?? '').toLowerCase().includes(q) ||
         o.customerPhone.toLowerCase().includes(q)
       );
     });
@@ -360,13 +435,21 @@ export const PosOrdersTab: React.FC = () => {
 
   const copyWhatsAppConfirmation = (order: Order) => {
     const lines = order.items
-      .map((i) => `• ${i.name} × ${i.qty} @ ৳${i.unitPrice} = ${formatBDT(i.lineTotal)}`)
+      .map(
+        (i) =>
+          `• ${i.name}${i.bundleQty ? ` (${i.bundleQty} বান্ডিল)` : ''} × ${i.qty} পিস = ${formatBDT(i.lineTotal)}`
+      )
       .join('\n');
     const due = Math.max(0, order.netTotal - order.paidAmount);
-    const msg = `আসসালামু আলাইকুম ${order.customerName},\n*${settings.shopName}*-এ আপনার অর্ডার/চালান *${order.orderCode}* (${order.status})। \nতারিখ: ${formatDateTime(order.createdAt)}\n\n${lines}\n\n${order.deliveryFee > 0 ? `পরিবহন: ${formatBDT(order.deliveryFee)}\n` : ''}মোট বিল: ${formatBDT(order.netTotal)}\nপেইড: ${formatBDT(order.paidAmount)} | ডিউ/বাকি: ${formatBDT(due)}\nট্র্যাকিং: ${window.location.origin}/?track=${order.orderCode}`;
+    const msg = `আসসালামু আলাইকুম ${order.customerName},\n*${settings.shopNameBn}*-এ আপনার অর্ডার/চালান *${order.orderCode}* (${order.status})।\nফ্যাক্টরি: ${order.factoryName || '-'}${order.district ? ` (${order.district})` : ''}\nতারিখ: ${formatDateTime(order.createdAt)}\n\n${lines}\n\n${order.transportName ? `ট্রান্সপোর্ট: ${order.transportName}\n` : ''}মোট বিল: ${formatBDT(order.netTotal)}\nপেইড: ${formatBDT(order.paidAmount)} | ডিউ/বাকি: ${formatBDT(due)}\nট্র্যাকিং: ${window.location.origin}/?track=${order.orderCode}`;
     navigator.clipboard.writeText(msg);
     setCopiedOrderId(order.id);
     setTimeout(() => setCopiedOrderId(null), 2000);
+  };
+
+  const openPrint = (order: Order, initialMode: PrintVoucherMode) => {
+    setPrintInitialMode(initialMode);
+    setPrintOrder(order);
   };
 
   return (
@@ -375,7 +458,7 @@ export const PosOrdersTab: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-slate-900">অর্ডার ও ডেলিভারি চালান (POS)</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            কাস্টমার অনুযায়ী কাস্টম রেট এন্ট্রি, ব্যাংক/মোবাইল ব্যাংকিং তথ্য, পেইড/ডিউ সীল এবং A4 ও থার্মাল চালান প্রিন্ট
+            সহজ অর্ডার এন্ট্রি, পেইড/ডিউ সীল, সকল ব্যাংক ও ভ্যান ড্রাইভারের কুরিয়ার চালান প্রিন্ট
           </p>
         </div>
 
@@ -403,39 +486,16 @@ export const PosOrdersTab: React.FC = () => {
 
       {subTab === 'pos' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: AI Extractor + Product Picker */}
-          <div className="lg:col-span-6 space-y-5">
+          {/* Left: Product Picker (+ Optional AI Reader) */}
+          <div className="lg:col-span-5 space-y-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <MessageSquareText className="w-4 h-4 text-blue-900" />
-                  AI ইনবক্স অর্ডার রিডার (WhatsApp / Facebook মেসেজ)
-                </span>
+                <h2 className="text-xs font-bold text-slate-900">
+                  ১. পণ্য বেছে নিন (ক্লিক করলেই অর্ডারে যোগ হবে)
+                </h2>
+                <span className="text-[11px] text-slate-500">{filteredPosProducts.length}টি আইটেম</span>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <textarea
-                  rows={2}
-                  value={inboxText}
-                  onChange={(e) => setInboxText(e.target.value)}
-                  placeholder='মেসেজ পেস্ট করুন যেমন: "ভাই ৫০ পিস ডাবল ক্যাসিং আর ১০০ পিস ৪ ইঞ্চি ট্রে পাঠান, কুমিল্লা, নাম সোহেল 01812345678"'
-                  className="flex-1 p-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
-                />
-                <button
-                  type="button"
-                  disabled={extracting}
-                  onClick={handleAiExtractOrder}
-                  className="sm:w-32 h-10 sm:h-auto px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 shrink-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {extracting ? 'বিশ্লেষণ...' : 'অটো ফিল'}
-                </button>
-              </div>
-              {extractMessage && (
-                <p className="text-xs text-emerald-800 font-medium">{extractMessage}</p>
-              )}
-            </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -447,21 +507,21 @@ export const PosOrdersTab: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[480px] overflow-y-auto pr-1">
                 {filteredPosProducts.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     disabled={p.stockQty <= 0}
                     onClick={() => addPosLine(p)}
-                    className="text-left p-3.5 border border-slate-200 hover:border-blue-800 disabled:opacity-50 rounded-lg bg-white transition-colors flex flex-col justify-between"
+                    className="text-left p-3.5 border border-slate-200 hover:border-blue-800 hover:bg-blue-50/30 disabled:opacity-50 rounded-lg bg-white transition-colors flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
                         <span>{p.sku}</span>
                         <span
                           className={
-                            p.stockQty <= p.stockAlertThreshold ? 'text-rose-600 font-bold' : ''
+                            p.stockQty <= p.stockAlertThreshold ? 'text-rose-600 font-bold' : 'text-emerald-700'
                           }
                         >
                           মজুদ: {p.stockQty}
@@ -474,27 +534,67 @@ export const PosOrdersTab: React.FC = () => {
                       <span className="font-bold text-blue-950 text-sm">
                         {formatBDT(p.retailPrice)}
                       </span>
-                      <span className="text-[11px] text-slate-500">কার্টে যোগ +</span>
+                      <span className="text-[11px] font-sans font-semibold text-blue-800">
+                        + যোগ করুন
+                      </span>
                     </div>
                   </button>
                 ))}
               </div>
             </div>
+
+            {/* Collapsible AI Extractor */}
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAiBox((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                <span className="flex items-center gap-1.5">
+                  <MessageSquareText className="w-4 h-4 text-blue-900" />
+                  WhatsApp / মেসেজ থেকে অটো-ফিল (ঐচ্ছিক)
+                </span>
+                {showAiBox ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+              {showAiBox && (
+                <div className="p-4 pt-1 border-t border-slate-100 space-y-2.5">
+                  <textarea
+                    rows={2}
+                    value={inboxText}
+                    onChange={(e) => setInboxText(e.target.value)}
+                    placeholder='মেসেজ পেস্ট করুন যেমন: "৫০ পিস ডাবল ক্যাসিং, বগুড়া, সোহেল 01812345678"'
+                    className="w-full p-2.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={extracting}
+                    onClick={handleAiExtractOrder}
+                    className="h-9 px-4 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {extracting ? 'বিশ্লেষণ হচ্ছে...' : 'অটো ফিল করুন'}
+                  </button>
+                  {extractMessage && (
+                    <p className="text-xs text-emerald-800 font-medium">{extractMessage}</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Right: POS Cart & Custom Rate Billing */}
-          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between space-y-4">
+          {/* Right: Simple Order Form & Billing */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <form onSubmit={handlePosSubmit} className="space-y-4">
               <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <ShoppingCart className="w-4 h-4 text-blue-900" />
-                  বিল ও চালান তৈরি ({posCart.length} আইটেম)
+                  ২. অর্ডার ও চালান এন্ট্রি ({posCart.length} আইটেম)
                 </h2>
                 {posCart.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setPosCart([])}
-                    className="text-xs text-rose-600 hover:underline"
+                    className="text-xs text-rose-600 hover:underline font-medium"
                   >
                     সব মুছুন
                   </button>
@@ -502,63 +602,105 @@ export const PosOrdersTab: React.FC = () => {
               </div>
 
               {posSuccessOrder && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between gap-2 text-xs">
+                <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-lg flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
-                    <span className="font-bold text-emerald-950 block">
-                      চালান {posSuccessOrder.orderCode} তৈরি সম্পন্ন
+                    <span className="font-bold text-emerald-950 block text-sm">
+                      চালান {posSuccessOrder.orderCode} তৈরি সম্পন্ন!
                     </span>
                     <span className="text-emerald-800 font-mono">
-                      মোট: {formatBDT(posSuccessOrder.netTotal)} · পেইড:{' '}
-                      {formatBDT(posSuccessOrder.paidAmount)}
+                      মোট: {formatBDT(posSuccessOrder.netTotal)} · জমা:{' '}
+                      {formatBDT(posSuccessOrder.paidAmount)} · অবস্থা:{' '}
+                      <strong>{posSuccessOrder.paymentStatus}</strong>
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setPrintOrder(posSuccessOrder)}
-                    className="px-3 py-1.5 bg-blue-900 text-white font-semibold rounded-md inline-flex items-center gap-1"
-                  >
-                    <Printer className="w-3.5 h-3.5" /> চালান প্রিন্ট
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openPrint(posSuccessOrder, 'challan')}
+                      className="px-3 py-2 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-md inline-flex items-center gap-1.5"
+                    >
+                      <Truck className="w-3.5 h-3.5" /> কুরিয়ার চালান প্রিন্ট
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPrint(posSuccessOrder, 'a4')}
+                      className="px-3 py-2 bg-white border border-slate-300 text-slate-800 font-semibold rounded-md inline-flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> বিল / মেমো
+                    </button>
+                  </div>
                 </div>
               )}
 
+              {/* Cart Items */}
               {posCart.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg">
-                  বাম পাশ থেকে প্রোডাক্ট ক্লিক করুন — এরপর নিচে পরিমাণ ও কাস্টম রেট টাইপ করুন
+                <div className="py-7 text-center text-xs text-slate-500 border border-dashed border-slate-300 rounded-lg bg-slate-50/50">
+                  বাম পাশ থেকে পণ্যের নামের ওপর ক্লিক করুন — এরপর এখানে বান্ডিল, পিস ও দর লিখুন
                 </div>
               ) : (
-                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                   {posCart.map((line, idx) => {
                     const { lineTotal } = getLineNums(line);
                     return (
                       <div
                         key={`${line.productId}-${line.color}`}
-                        className="p-2.5 border border-slate-200 rounded-lg text-xs space-y-2 bg-slate-50/40"
+                        className="p-3 border border-slate-200 rounded-lg text-xs space-y-2 bg-slate-50/60"
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2">
                           <div>
-                            <span className="font-bold text-slate-900 block">{line.name}</span>
-                            <span className="text-[11px] text-slate-500">
-                              {line.sku} · {line.color}
+                            <span className="font-bold text-slate-900">{line.name}</span>
+                            <span className="text-[11px] text-slate-500 ml-2">
+                              ({line.sku} · {line.color})
                             </span>
                           </div>
                           <button
                             type="button"
                             onClick={() => setPosCart((prev) => prev.filter((_, i) => i !== idx))}
-                            className="text-slate-400 hover:text-rose-600"
+                            className="text-slate-400 hover:text-rose-600 p-1"
+                            title="সরান"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-2 items-center">
+                        <div className="grid grid-cols-4 gap-2 items-end">
                           <div>
-                            <span className="text-[10px] text-slate-600 block font-semibold">
-                              পরিমাণ (Qty)
+                            <span className="text-[10px] text-slate-600 block font-semibold mb-0.5">
+                              বান্ডিল (ঐচ্ছিক)
                             </span>
                             <input
-                              type="number"
-                              min={1}
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="যেমন: 5"
+                              value={line.bundleInput}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                const bundles = Math.max(0, Math.floor(Number(toEnDigits(val)) || 0));
+                                setPosCart((prev) =>
+                                  prev.map((l, i) =>
+                                    i === idx
+                                      ? {
+                                          ...l,
+                                          bundleInput: val,
+                                          qtyInput:
+                                            bundles > 0 && (!l.qtyInput || Number(toEnDigits(l.qtyInput)) === (Number(toEnDigits(l.bundleInput)) || 0) * 20)
+                                              ? String(bundles * 20)
+                                              : l.qtyInput,
+                                        }
+                                      : l
+                                  )
+                                );
+                              }}
+                              className="w-full h-9 px-2 border border-slate-300 rounded bg-white font-mono text-xs"
+                            />
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-800 block font-bold mb-0.5">
+                              পরিমাণ (পিস) *
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
                               placeholder="যেমন: 100"
                               value={line.qtyInput}
                               onChange={(e) => {
@@ -567,17 +709,16 @@ export const PosOrdersTab: React.FC = () => {
                                   prev.map((l, i) => (i === idx ? { ...l, qtyInput: val } : l))
                                 );
                               }}
-                              className="w-full h-8 px-2 border border-slate-300 rounded bg-white font-mono text-xs"
+                              className="w-full h-9 px-2 border border-slate-400 rounded bg-white font-mono text-xs font-bold"
                             />
                           </div>
                           <div>
-                            <span className="text-[10px] text-blue-900 block font-bold">
-                              কাস্টম রেট (৳)
+                            <span className="text-[10px] text-blue-900 block font-bold mb-0.5">
+                              দর / রেট (৳)
                             </span>
                             <input
-                              type="number"
-                              min={0}
-                              step="any"
+                              type="text"
+                              inputMode="decimal"
                               placeholder="দর"
                               value={line.priceInput}
                               onChange={(e) => {
@@ -586,53 +727,12 @@ export const PosOrdersTab: React.FC = () => {
                                   prev.map((l, i) => (i === idx ? { ...l, priceInput: val } : l))
                                 );
                               }}
-                              className="w-full h-8 px-2 border border-blue-400 rounded bg-white font-mono text-xs font-bold text-blue-950"
+                              className="w-full h-9 px-2 border border-blue-400 rounded bg-white font-mono text-xs font-bold text-blue-950"
                             />
                           </div>
-                          <div>
-                            <span className="text-[10px] text-slate-600 block">
-                              ছাড় ({line.discountMode === 'percent' ? '%' : '৳'})
-                            </span>
-                            <div className="flex">
-                              <input
-                                type="number"
-                                min={0}
-                                placeholder="0"
-                                value={line.discountInput}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setPosCart((prev) =>
-                                    prev.map((l, i) =>
-                                      i === idx ? { ...l, discountInput: val } : l
-                                    )
-                                  );
-                                }}
-                                className="w-full h-8 px-1.5 border border-slate-300 rounded-l bg-white font-mono text-xs"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPosCart((prev) =>
-                                    prev.map((l, i) =>
-                                      i === idx
-                                        ? {
-                                            ...l,
-                                            discountMode:
-                                              l.discountMode === 'flat' ? 'percent' : 'flat',
-                                          }
-                                        : l
-                                    )
-                                  )
-                                }
-                                className="px-1.5 h-8 bg-slate-100 border border-l-0 border-slate-300 rounded-r text-[10px] font-mono"
-                              >
-                                {line.discountMode === 'percent' ? '%' : '৳'}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-[10px] text-slate-500 block">মোট</span>
-                            <span className="font-mono font-bold text-slate-900">
+                          <div className="text-right pb-1">
+                            <span className="text-[10px] text-slate-500 block">মোট টাকা</span>
+                            <span className="font-mono font-bold text-sm text-slate-900">
                               {formatBDT(lineTotal)}
                             </span>
                           </div>
@@ -643,185 +743,363 @@ export const PosOrdersTab: React.FC = () => {
                 </div>
               )}
 
-              {/* Customer & Logistics */}
-              <div className="space-y-2.5 pt-2 border-t border-slate-200 text-xs">
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="tel"
-                    placeholder="মোবাইল নাম্বার (অটো-ফিল)"
-                    value={custPhone}
-                    onChange={(e) => handlePhoneAutofill(e.target.value)}
-                    className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                  />
+              {/* Mandatory Customer & Logistics Form */}
+              <div className="space-y-3 pt-3 border-t border-slate-200 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">
+                    ক্রেতা ও ডেলিভারি তথ্য (<span className="text-rose-600">* চিহ্নিত ঘর অবশ্যই পূরণ করুন</span>)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      মোবাইল নাম্বার <span className="text-rose-600">*</span> (013-019)
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="017XXXXXXXX (১১ সংখ্যা)"
+                      value={custPhone}
+                      onChange={(e) => handlePhoneAutofill(e.target.value)}
+                      className={`w-full h-9 px-3 border rounded-lg font-mono ${
+                        custPhone && !isValidBdPhone(custPhone)
+                          ? 'border-rose-400 bg-rose-50/40'
+                          : 'border-slate-300'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ক্রেতার নাম <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="ক্রেতার পুরো নাম লিখুন"
+                      value={custName}
+                      onChange={(e) => setCustName(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ফ্যাক্টরি / দোকানের নাম <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="ফ্যাক্টরি বা প্রতিষ্ঠানের নাম"
+                      value={factoryName}
+                      onChange={(e) => setFactoryName(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      জেলা <span className="text-rose-600">*</span>
+                    </label>
+                    <select
+                      required
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="">-- জেলা নির্বাচন করুন --</option>
+                      {BD_DISTRICTS.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    বিস্তারিত ঠিকানা <span className="text-rose-600">*</span>
+                  </label>
                   <input
                     type="text"
-                    placeholder="ক্রেতা / পার্টির নাম"
-                    value={custName}
-                    onChange={(e) => setCustName(e.target.value)}
-                    className="h-9 px-3 border border-slate-300 rounded-lg"
+                    required
+                    placeholder="দোকান/বাড়ি নং, বাজার, থানা..."
+                    value={custAddress}
+                    onChange={(e) => setCustAddress(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
                   />
                 </div>
-                <input
-                  type="text"
-                  placeholder="ঠিকানা (জেলা / থানা / বাজার)"
-                  value={custAddress}
-                  onChange={(e) => setCustAddress(e.target.value)}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-                />
 
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    value={platform}
-                    onChange={(e) => setPlatform(e.target.value as OrderPlatform)}
-                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="POS">ফ্যাক্টরি / কাউন্টার</option>
-                    <option value="WhatsApp">WhatsApp</option>
-                    <option value="Facebook">Facebook</option>
-                  </select>
-                  <select
-                    value={zone}
-                    onChange={(e) => handleZoneChange(e.target.value as DeliveryZone)}
-                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="transport">সারাদেশে ট্রান্সপোর্ট</option>
-                    <option value="inside_dhaka">ঢাকার ভেতরে</option>
-                    <option value="outside_dhaka">ঢাকার বাইরে কুরিয়ার</option>
-                  </select>
-                  <select
-                    value={payMethod}
-                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
-                  >
-                    <option value="Cash">ক্যাশ</option>
-                    <option value="Bank">ব্যাংক</option>
-                    <option value="bKash">bKash</option>
-                    <option value="Nagad">Nagad</option>
-                    <option value="Rocket">Rocket</option>
-                    <option value="Cheque">চেক</option>
-                    <option value="COD">COD</option>
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ট্রান্সপোর্ট / কুরিয়ারের নাম (চালানে ছাপা হবে)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="যেমন: সুন্দরবন / এস.এ পরিবহন / করতোয়া"
+                      value={transportName}
+                      onChange={(e) => setTransportName(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      ডেলিভারি জোন
+                    </label>
+                    <select
+                      value={zone}
+                      onChange={(e) => handleZoneChange(e.target.value as DeliveryZone)}
+                      className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="transport">সারাদেশে ট্রান্সপোর্ট</option>
+                      <option value="outside_dhaka">কুরিয়ার সার্ভিস</option>
+                      <option value="inside_dhaka">ঢাকার ভেতরে (ভ্যান)</option>
+                    </select>
+                  </div>
                 </div>
 
-                {(payMethod === 'Bank' || payMethod === 'Cheque') && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                {/* Clear Paid / Due / Partial Toggle */}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-900">পেমেন্ট স্ট্যাটাস (পেইড নাকি ডিউ?)</span>
+                    <div className="grid grid-cols-3 gap-1.5 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayMode('paid');
+                          setPaidInput('');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          payMode === 'paid'
+                            ? 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        পেইড (Paid)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayMode('due');
+                          setPaidInput('0');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          payMode === 'due'
+                            ? 'bg-rose-700 text-white border-rose-700'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        ডিউ / বাকি (Due)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayMode('partial');
+                          setPaidInput('');
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          payMode === 'partial'
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        আংশিক জমা
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <span className="text-[10px] font-semibold text-slate-600 block mb-1">
-                        ব্যাংকের নাম নির্বাচন করুন
+                      <span className="text-[11px] font-semibold text-slate-700 block mb-1">
+                        পেমেন্ট মাধ্যম
                       </span>
                       <select
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white text-xs"
+                        value={payMethod}
+                        onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
                       >
-                        {BD_BANKS.map((b) => (
-                          <option key={b} value={b}>
-                            {b}
-                          </option>
-                        ))}
+                        <option value="Cash">ক্যাশ (Cash)</option>
+                        <option value="Bank">ব্যাংক (Bank Transfer)</option>
+                        <option value="bKash">বিকাশ (bKash)</option>
+                        <option value="Nagad">নগদ (Nagad)</option>
+                        <option value="Rocket">রকেট (Rocket)</option>
+                        <option value="Cheque">চেক (Cheque)</option>
+                        <option value="COD">কন্ডিশন / COD</option>
+                      </select>
+                    </div>
+
+                    {payMode === 'partial' ? (
+                      <div>
+                        <span className="text-[11px] font-bold text-amber-800 block mb-1">
+                          কত টাকা জমা দিয়েছেন? (৳)
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="জমা টাকার পরিমাণ লিখুন"
+                          value={paidInput}
+                          onChange={(e) => setPaidInput(e.target.value)}
+                          className="w-full h-9 px-3 border border-amber-400 rounded-lg font-mono font-bold bg-white"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-end">
+                        <div
+                          className={`w-full h-9 px-3 rounded-lg border flex items-center justify-between font-mono font-bold ${
+                            payMode === 'paid'
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                              : 'bg-rose-50 border-rose-300 text-rose-900'
+                          }`}
+                        >
+                          <span>{payMode === 'paid' ? 'জমা:' : 'বাকি (ডিউ):'}</span>
+                          <span>
+                            {formatBDT(payMode === 'paid' ? posNetTotal : computedDueAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {(payMethod === 'Bank' || payMethod === 'Cheque') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div className="space-y-1">
+                        <input
+                          type="text"
+                          placeholder="ব্যাংক খুঁজুন (যেমন: Islami, DBBL, BRAC...)"
+                          value={bankSearch}
+                          onChange={(e) => {
+                            setBankSearch(e.target.value);
+                            const q = e.target.value.trim().toLowerCase();
+                            const firstMatch = BD_BANKS.find((b) => b.toLowerCase().includes(q));
+                            if (firstMatch) setBankName(firstMatch);
+                          }}
+                          className="w-full h-8 px-2.5 border border-slate-300 rounded-md bg-white text-[11px]"
+                        />
+                        <select
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                          className="w-full h-9 px-2 border border-slate-300 rounded-md bg-white text-xs"
+                        >
+                          {filteredBanks.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 block mb-1">
+                          চেক / ব্যাংক রেফারেন্স নং (ঐচ্ছিক)
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="ট্রানজেকশন / চেক নং"
+                          value={trxId}
+                          onChange={(e) => setTrxId(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-md font-mono text-xs bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {(payMethod === 'bKash' || payMethod === 'Nagad' || payMethod === 'Rocket') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 block mb-1">
+                          প্রেরকের {payMethod} নাম্বার
+                        </span>
+                        <input
+                          type="tel"
+                          placeholder="01XXXXXXXXX"
+                          value={senderNumber}
+                          onChange={(e) => setSenderNumber(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-md font-mono text-xs bg-white"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 block mb-1">
+                          {payMethod} TrxID
+                        </span>
+                        <input
+                          type="text"
+                          placeholder="যেমন: BKH8821A9"
+                          value={trxId}
+                          onChange={(e) => setTrxId(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-md font-mono uppercase text-xs bg-white"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Collapsible Extra Charges & Notes */}
+                <button
+                  type="button"
+                  onClick={() => setShowExtraCharges((v) => !v)}
+                  className="text-[11px] font-semibold text-blue-900 hover:underline flex items-center gap-1"
+                >
+                  {showExtraCharges ? 'অতিরিক্ত ভাড়া / কুপন / নোট লুকান' : '+ পরিবহন ভাড়া, কুপন, অর্ডার মাধ্যম বা নোট লিখুন (ঐচ্ছিক)'}
+                </button>
+
+                {showExtraCharges && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div>
+                      <span className="text-[10px] text-slate-600 block">পরিবহন ভাড়া (৳)</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="0"
+                        value={extraDeliveryFeeInput}
+                        onChange={(e) => setExtraDeliveryFeeInput(e.target.value)}
+                        className="w-full h-8 px-2 border border-slate-300 rounded bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-600 block">কুপন কোড</span>
+                      <input
+                        type="text"
+                        placeholder="MEGAL5"
+                        value={couponCode}
+                        onChange={(e) => setCouponCode(e.target.value)}
+                        className="w-full h-8 px-2 border border-slate-300 rounded bg-white font-mono uppercase"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-600 block">অর্ডার মাধ্যম</span>
+                      <select
+                        value={platform}
+                        onChange={(e) => setPlatform(e.target.value as OrderPlatform)}
+                        className="w-full h-8 px-2 border border-slate-300 rounded bg-white"
+                      >
+                        <option value="POS">কাউন্টার (POS)</option>
+                        <option value="WhatsApp">WhatsApp</option>
+                        <option value="Facebook">Facebook</option>
                       </select>
                     </div>
                     <div>
-                      <span className="text-[10px] font-semibold text-slate-600 block mb-1">
-                        চেক / রেফারেন্স নং (ঐচ্ছিক)
-                      </span>
+                      <span className="text-[10px] text-slate-600 block">বিশেষ নোট</span>
                       <input
                         type="text"
-                        placeholder="ট্রানজেকশন / চেক নং"
-                        value={trxId}
-                        onChange={(e) => setTrxId(e.target.value)}
-                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono text-xs bg-white"
+                        placeholder="নোট..."
+                        value={posNote}
+                        onChange={(e) => setPosNote(e.target.value)}
+                        className="w-full h-8 px-2 border border-slate-300 rounded bg-white"
                       />
                     </div>
                   </div>
                 )}
-
-                {(payMethod === 'bKash' || payMethod === 'Nagad' || payMethod === 'Rocket') && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-600 block mb-1">
-                        প্রেরকের {payMethod} নাম্বার
-                      </span>
-                      <input
-                        type="tel"
-                        placeholder="01XXXXXXXXX"
-                        value={senderNumber}
-                        onChange={(e) => setSenderNumber(e.target.value)}
-                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono text-xs bg-white"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-600 block mb-1">
-                        {payMethod} ট্রানজেকশন আইডি (TrxID)
-                      </span>
-                      <input
-                        type="text"
-                        placeholder="যেমন: BKH8821A9"
-                        value={trxId}
-                        onChange={(e) => setTrxId(e.target.value)}
-                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono uppercase text-xs bg-white"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {zone === 'transport' && (
-                  <input
-                    type="text"
-                    placeholder="ট্রান্সপোর্টের নাম (যেমন: এস.আর / সুন্দরবন / করতোয়া)"
-                    value={transportName}
-                    onChange={(e) => setTransportName(e.target.value)}
-                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-                  />
-                )}
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <span className="text-[10px] text-slate-500 block">
-                      কাস্টম পরিবহন ভাড়া (৳)
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="0 (লাগলে লিখুন)"
-                      value={extraDeliveryFeeInput}
-                      onChange={(e) => setExtraDeliveryFeeInput(e.target.value)}
-                      className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 block">কুপন কোড</span>
-                    <input
-                      type="text"
-                      placeholder="MEGAL5"
-                      value={couponCode}
-                      onChange={(e) => setCouponCode(e.target.value)}
-                      className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-emerald-800 font-semibold block">
-                      পেইড / জমা (৳)
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder={String(posNetTotal)}
-                      value={paidInput}
-                      onChange={(e) => setPaidInput(e.target.value)}
-                      className="w-full h-9 px-2.5 border border-emerald-400 rounded-lg font-mono font-bold"
-                    />
-                  </div>
-                </div>
               </div>
 
               {posError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700">
+                <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-lg text-xs font-medium text-rose-800">
                   {posError}
                 </div>
               )}
 
-              <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="pt-3 border-t border-slate-200 space-y-1.5">
                 <div className="flex justify-between text-xs text-slate-600">
                   <span>
                     সাবটোটাল {couponDisc > 0 ? `(কুপন -${formatBDT(couponDisc)})` : ''}
@@ -832,21 +1110,15 @@ export const PosOrdersTab: React.FC = () => {
                   <span>সর্বমোট বিল</span>
                   <span className="font-mono tabular-nums">{formatBDT(posNetTotal)}</span>
                 </div>
-                <div className="flex justify-between text-xs font-semibold text-rose-700">
-                  <span>বাকি / ডিউ (অটো বাকি খাতায় যোগ হবে যদি বাকি থাকে)</span>
-                  <span className="font-mono tabular-nums">
-                    {formatBDT(
-                      Math.max(
-                        0,
-                        posNetTotal -
-                          (paidInput === '' ? posNetTotal : Math.max(0, Number(paidInput) || 0))
-                      )
-                    )}
+                <div className="flex justify-between text-xs font-bold">
+                  <span className="text-emerald-800">পেইড / জমা: {formatBDT(computedPaidAmount)}</span>
+                  <span className={computedDueAmount > 0 ? 'text-rose-700' : 'text-slate-600'}>
+                    বাকি / ডিউ: {formatBDT(computedDueAmount)}
                   </span>
                 </div>
                 <button
                   type="submit"
-                  className="w-full h-11 bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold rounded-lg"
+                  className="w-full h-11 bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold rounded-lg mt-2"
                 >
                   অর্ডার কনফার্ম ও চালান তৈরি করুন
                 </button>
@@ -858,11 +1130,11 @@ export const PosOrdersTab: React.FC = () => {
         /* Order Management Table */
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full sm:w-80">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="চালান কোড, নাম বা ফোন দিয়ে খুঁজুন..."
+                placeholder="চালান কোড, নাম, ফ্যাক্টরি, জেলা বা ফোন..."
                 value={orderSearch}
                 onChange={(e) => setOrderSearch(e.target.value)}
                 className="w-full h-9 pl-9 pr-3 text-xs border border-slate-300 rounded-lg"
@@ -892,8 +1164,8 @@ export const PosOrdersTab: React.FC = () => {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-3 px-4">চালান নং ও সময়</th>
-                  <th className="py-3 px-3">ক্রেতা / পার্টি</th>
-                  <th className="py-3 px-3">পণ্য</th>
+                  <th className="py-3 px-3">ক্রেতা, ফ্যাক্টরি ও জেলা</th>
+                  <th className="py-3 px-3">পণ্য ও ট্রান্সপোর্ট</th>
                   <th className="py-3 px-3 text-right">মোট বিল</th>
                   <th className="py-3 px-3">পেইড / ডিউ</th>
                   <th className="py-3 px-3">স্ট্যাটাস</th>
@@ -917,33 +1189,65 @@ export const PosOrdersTab: React.FC = () => {
                         <span className="font-semibold text-slate-900 block">
                           {order.customerName}
                         </span>
+                        {order.factoryName && (
+                          <span className="text-[11px] font-medium text-blue-900 block">
+                            {order.factoryName}
+                          </span>
+                        )}
                         <span className="font-mono text-[11px] text-slate-500">
                           {order.customerPhone}
+                          {order.district ? ` · ${order.district}` : ''}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-slate-700">
-                        {order.items.length} আইটেম ·{' '}
-                        {order.items.reduce((s, i) => s + i.qty, 0)} পিস
+                        <span className="block">
+                          {order.items.length} আইটেম ·{' '}
+                          {order.items.reduce((s, i) => s + i.qty, 0)} পিস
+                        </span>
+                        {order.transportName && (
+                          <span className="text-[11px] text-slate-500 block">
+                            {order.transportName}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-bold tabular-nums text-slate-900">
                         {formatBDT(order.netTotal)}
                       </td>
                       <td className="py-3 px-3">
-                        <span className="font-medium text-slate-800 block">
-                          {order.paymentMethod}
-                          {order.bankName ? ` · ${order.bankName}` : ''} · {order.paymentStatus}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                              order.paymentStatus === 'Paid' && due === 0
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : order.paymentStatus === 'Partial'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {order.paymentStatus === 'Paid' && due === 0
+                              ? 'PAID'
+                              : order.paymentStatus === 'Partial'
+                                ? 'PARTIAL'
+                                : 'DUE'}
+                          </span>
+                          <span className="text-[11px] text-slate-700 font-medium">
+                            {order.paymentMethod}
+                          </span>
+                        </div>
+                        {order.bankName && (
+                          <span className="text-[10px] text-slate-500 block">{order.bankName}</span>
+                        )}
                         {(order.senderNumber || order.trxId) && (
                           <span className="text-[10px] font-mono text-slate-500 block">
                             {order.senderNumber ?? ''} {order.trxId ? `(${order.trxId})` : ''}
                           </span>
                         )}
                         {due > 0 && (
-                          <span className="text-[11px] font-mono text-rose-700 block">
+                          <span className="text-[11px] font-mono font-semibold text-rose-700 block">
                             বাকি: {formatBDT(due)}
                           </span>
                         )}
-                        {order.paymentStatus !== 'Paid' && (
+                        {due > 0 && (
                           <button
                             type="button"
                             onClick={() => updateOrderPayment(order.id, order.netTotal, 'Paid')}
@@ -972,11 +1276,19 @@ export const PosOrdersTab: React.FC = () => {
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setPrintOrder(order)}
-                            title="A4 / 80mm / 58mm চালান প্রিন্ট"
+                            onClick={() => openPrint(order, 'challan')}
+                            title="ভ্যান ড্রাইভার ও কুরিয়ার চালান প্রিন্ট"
                             className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-md inline-flex items-center gap-1 text-[11px] font-medium"
                           >
-                            <Printer className="w-3.5 h-3.5" /> চালান
+                            <Truck className="w-3.5 h-3.5" /> চালান
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openPrint(order, 'a4')}
+                            title="A4 ইনভয়েস / বিল মেমো প্রিন্ট"
+                            className="h-8 px-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-md inline-flex items-center gap-1 text-[11px] font-medium"
+                          >
+                            <Printer className="w-3.5 h-3.5" /> বিল
                           </button>
                           <button
                             type="button"
@@ -999,33 +1311,33 @@ export const PosOrdersTab: React.FC = () => {
                                 order.courierTrackingNo ?? `MGL-${order.orderCode}`
                               );
                             }}
-                            title="ট্রান্সপোর্ট / কুরিয়ার বুকিং"
+                            title="ট্রান্সপোর্ট / কুরিয়ার রসিদ নং"
                             className="h-8 px-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-md inline-flex items-center gap-1 text-[11px] font-medium"
                           >
-                            <Truck className="w-3.5 h-3.5" />
-                            {order.courierTrackingNo ? 'বুকড' : 'ট্রান্সপোর্ট'}
+                            {order.courierTrackingNo ? 'রসিদ' : 'বুকিং'}
                           </button>
-                          {confirmDeleteId === order.id ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                archiveAndDeleteRecord('order', order.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="h-8 px-2 bg-rose-700 text-white rounded-md text-[11px] font-semibold"
-                            >
-                              নিশ্চিত ডিলিট
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(order.id)}
-                              title="ডিলিট (সুপার এডমিন রিস্টোর করতে পারবেন)"
-                              className="h-8 w-8 inline-flex items-center justify-center bg-white border border-slate-300 hover:border-rose-300 hover:text-rose-700 text-slate-500 rounded-md"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {canDelete &&
+                            (confirmDeleteId === order.id ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  archiveAndDeleteRecord('order', order.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="h-8 px-2 bg-rose-700 text-white rounded-md text-[11px] font-semibold"
+                              >
+                                নিশ্চিত ডিলিট
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(order.id)}
+                                title="ডিলিট (সুপার এডমিন রিস্টোর করতে পারবেন)"
+                                className="h-8 w-8 inline-flex items-center justify-center bg-white border border-slate-300 hover:border-rose-300 hover:text-rose-700 text-slate-500 rounded-md"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ))}
                         </div>
 
                         {courierDraftId === order.id && (
@@ -1059,7 +1371,11 @@ export const PosOrdersTab: React.FC = () => {
         </div>
       )}
 
-      <PrintVoucherModal order={printOrder} onClose={() => setPrintOrder(null)} />
+      <PrintVoucherModal
+        order={printOrder}
+        initialMode={printInitialMode}
+        onClose={() => setPrintOrder(null)}
+      />
     </div>
   );
 };
