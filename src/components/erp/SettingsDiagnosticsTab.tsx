@@ -686,14 +686,15 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               </div>
               <div>
                 <label className="font-medium text-slate-700 block mb-1">
-                  Supabase Public Anon Key {hasEnvSupabaseConfig() ? '(Secrets-এ সেট করা আছে)' : ''}
+                  Supabase Publishable / Anon Key{' '}
+                  {hasEnvSupabaseConfig() ? '(Secrets-এ সেট করা আছে)' : ''}
                 </label>
                 <input
                   type="text"
                   placeholder={
                     hasEnvSupabaseConfig()
                       ? 'এনভায়রনমেন্ট Secrets থেকে অটো-কানেক্টেড'
-                      : 'sb_publishable_... / eyJhbGci...'
+                      : 'sb_publishable_... অথবা eyJhbGci...'
                   }
                   value={form.supabaseAnonKey}
                   onChange={(e) => setForm({ ...form, supabaseAnonKey: e.target.value })}

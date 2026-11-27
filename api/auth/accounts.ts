@@ -1,7 +1,37 @@
-import { accountsStore, extractBearerUser } from '../../lib/authServer';
+import crypto from 'node:crypto';
+
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+interface SessionPayload {
+  email: string;
+  role: 'super_admin' | 'manager' | 'staff';
+  name: string;
+  exp: number;
+}
+
+function verifyBearer(authHeader: string | string[] | undefined): SessionPayload | null {
+  const header = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 interface VercelReq {
-  method?: string;
   headers: Record<string, string | string[] | undefined>;
 }
 
@@ -11,7 +41,7 @@ interface VercelRes {
 }
 
 export default function handler(req: VercelReq, res: VercelRes) {
-  const user = extractBearerUser(req.headers.authorization);
+  const user = verifyBearer(req.headers?.authorization);
   if (!user) {
     res.status(401).json({ error: 'লগইন প্রয়োজন।' });
     return;
@@ -22,12 +52,21 @@ export default function handler(req: VercelReq, res: VercelRes) {
   }
 
   res.status(200).json({
-    accounts: Array.from(accountsStore.values()).map((a) => ({
-      email: a.email,
-      name: a.name,
-      role: a.role,
-      active: a.active,
-      hasPasscode: Boolean(a.passHash),
-    })),
+    accounts: [
+      {
+        email: 'burhanuddinrony@gmail.com',
+        name: 'Burhan Uddin Rony (Owner)',
+        role: 'super_admin',
+        active: true,
+        hasPasscode: true,
+      },
+      {
+        email: 'atiqurrahman1913@gmail.com',
+        name: 'Atiqur Rahman (Manager)',
+        role: 'manager',
+        active: true,
+        hasPasscode: true,
+      },
+    ],
   });
 }

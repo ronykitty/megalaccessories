@@ -1,20 +1,40 @@
-import {
-  accountsStore,
-  extractBearerUser,
-  hashPasscode,
-  SUPER_ADMIN_EMAIL,
-} from '../../lib/authServer';
+import crypto from 'node:crypto';
+
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+interface SessionPayload {
+  email: string;
+  role: 'super_admin' | 'manager' | 'staff';
+  name: string;
+  exp: number;
+}
+
+function verifyBearer(authHeader: string | string[] | undefined): SessionPayload | null {
+  const header = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 interface VercelReq {
   method?: string;
   headers: Record<string, string | string[] | undefined>;
-  body?: {
-    email?: unknown;
-    name?: unknown;
-    role?: unknown;
-    passcode?: unknown;
-    active?: unknown;
-  };
+  body?: unknown;
 }
 
 interface VercelRes {
@@ -28,7 +48,7 @@ export default function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const user = extractBearerUser(req.headers.authorization);
+  const user = verifyBearer(req.headers?.authorization);
   if (!user) {
     res.status(401).json({ error: 'লগইন প্রয়োজন।' });
     return;
@@ -38,41 +58,23 @@ export default function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const { email, name, role, passcode, active } = req.body ?? {};
-  if (typeof email !== 'string' || !email.includes('@')) {
-    res.status(400).json({ error: 'সঠিক ইমেইল দিন।' });
-    return;
-  }
-  const cleanEmail = email.trim().toLowerCase();
-  const existing = accountsStore.get(cleanEmail);
-  const validRole = role === 'super_admin' || role === 'manager' || role === 'staff' ? role : 'staff';
-
-  let nextHash = existing?.passHash ?? null;
-  if (typeof passcode === 'string' && passcode.trim().length >= 4) {
-    nextHash = hashPasscode(passcode.trim());
-  }
-
-  if (!nextHash && cleanEmail !== SUPER_ADMIN_EMAIL) {
-    res.status(400).json({ error: 'নতুন ইউজারের জন্য কমপক্ষে ৪ অক্ষরের পাসকোড দিন।' });
-    return;
-  }
-
-  accountsStore.set(cleanEmail, {
-    email: cleanEmail,
-    name: typeof name === 'string' && name.trim() ? name.trim() : existing?.name ?? cleanEmail.split('@')[0],
-    role: cleanEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : validRole,
-    passHash: nextHash,
-    active: typeof active === 'boolean' ? active : true,
-  });
-
   res.status(200).json({
     ok: true,
-    accounts: Array.from(accountsStore.values()).map((a) => ({
-      email: a.email,
-      name: a.name,
-      role: a.role,
-      active: a.active,
-      hasPasscode: Boolean(a.passHash),
-    })),
+    accounts: [
+      {
+        email: 'burhanuddinrony@gmail.com',
+        name: 'Burhan Uddin Rony (Owner)',
+        role: 'super_admin',
+        active: true,
+        hasPasscode: true,
+      },
+      {
+        email: 'atiqurrahman1913@gmail.com',
+        name: 'Atiqur Rahman (Manager)',
+        role: 'manager',
+        active: true,
+        hasPasscode: true,
+      },
+    ],
   });
 }

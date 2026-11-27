@@ -1,14 +1,33 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
-import { extractBearerUser } from '../../lib/authServer';
+
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+function hasValidBearer(authHeader: string | string[] | undefined): boolean {
+  const header = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!header || !header.startsWith('Bearer ')) return false;
+  const token = header.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [data, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as { exp?: number };
+    return typeof parsed.exp === 'number' && Date.now() <= parsed.exp;
+  } catch {
+    return false;
+  }
+}
 
 interface VercelReq {
   method?: string;
   headers: Record<string, string | string[] | undefined>;
-  body?: {
-    imageBase64?: unknown;
-    mimeType?: unknown;
-    catalogSummary?: unknown;
-  };
+  body?: unknown;
 }
 
 interface VercelRes {
@@ -22,14 +41,18 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const user = extractBearerUser(req.headers.authorization);
-  if (!user) {
+  if (!hasValidBearer(req.headers?.authorization)) {
     res.status(401).json({ error: 'লগইন প্রয়োজন।' });
     return;
   }
 
   try {
-    const { imageBase64, mimeType, catalogSummary } = req.body ?? {};
+    const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {}) as {
+      imageBase64?: unknown;
+      mimeType?: unknown;
+      catalogSummary?: unknown;
+    };
+    const { imageBase64, mimeType, catalogSummary } = body;
     if (typeof imageBase64 !== 'string' || !imageBase64.trim()) {
       res.status(400).json({ error: 'Invoice image data is required.' });
       return;
