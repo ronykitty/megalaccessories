@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Coffee,
   Edit3,
+  Eye,
+  EyeOff,
+  KeyRound,
   MessageCircle,
   Plus,
   Printer,
@@ -13,21 +16,40 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { LOGO_FULL_TRANSPARENT } from '../../data/seedData';
 import type { StaffLedgerType, StaffMember } from '../../types';
-import { formatBDT } from '../../utils/format';
+import { formatBDT, getDaysInMonth, toBnDigits, toEnDigits } from '../../utils/format';
+
+interface WorkerAccountInfo {
+  workerType: 'staff' | 'van_driver';
+  workerId: string;
+  userId: string;
+  name: string;
+  active: boolean;
+  updatedAt: string;
+}
 
 export const StaffPayrollTab: React.FC = () => {
   const {
     staffMembers,
     staffLedger,
     settings,
+    authUser,
+    authToken,
     addStaffMember,
     updateStaffMember,
     recordStaffLedgerEntry,
     generateDailyTiffinForAll,
+    generateMonthlyTiffinForAll,
   } = useStore();
 
+  const canManageWorkerAuth =
+    authUser?.role === 'super_admin' ||
+    authUser?.role === 'manager' ||
+    Boolean(authUser?.permissions?.canManageUsers);
+
   const [selectedStaffId, setSelectedStaffId] = useState<string>(staffMembers[0]?.id ?? '');
+  const [periodMode, setPeriodMode] = useState<'month' | 'year'>('month');
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [selectedYear, setSelectedYear] = useState(() => new Date().toISOString().slice(0, 4));
   const [tiffinDate, setTiffinDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [tiffinToast, setTiffinToast] = useState('');
 
@@ -59,14 +81,63 @@ export const StaffPayrollTab: React.FC = () => {
   const [editActive, setEditActive] = useState(true);
   const [editPhoto, setEditPhoto] = useState('');
 
+  // Staff Self-Service Portal Credential Modal
+  const [workerAccounts, setWorkerAccounts] = useState<Map<string, WorkerAccountInfo>>(new Map());
+  const [credModalStaff, setCredModalStaff] = useState<StaffMember | null>(null);
+  const [credUserId, setCredUserId] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [credActive, setCredActive] = useState(true);
+  const [credShowPass, setCredShowPass] = useState(false);
+  const [credSaving, setCredSaving] = useState(false);
+  const [credError, setCredError] = useState('');
+
   // Printable Salary Slip Modal
   const [printStaff, setPrintStaff] = useState<StaffMember | null>(null);
 
-  const selectedStaff = staffMembers.find((s) => s.id === selectedStaffId) ?? staffMembers[0];
+  const loadWorkerAccounts = useCallback(async () => {
+    if (!canManageWorkerAuth || !authToken) return;
+    try {
+      const res = await fetch('/api/worker/accounts', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { accounts?: WorkerAccountInfo[] };
+      const map = new Map<string, WorkerAccountInfo>();
+      (data.accounts ?? [])
+        .filter((a) => a.workerType === 'staff')
+        .forEach((a) => map.set(a.workerId, a));
+      setWorkerAccounts(map);
+    } catch {
+      // ignore offline
+    }
+  }, [authToken, canManageWorkerAuth]);
 
-  const getStaffMonthSummary = (staff: StaffMember) => {
+  useEffect(() => {
+    loadWorkerAccounts();
+  }, [loadWorkerAccounts]);
+
+  const selectedStaff = staffMembers.find((s) => s.id === selectedStaffId) ?? staffMembers[0];
+  const monthDaysCount = useMemo(() => getDaysInMonth(selectedMonth), [selectedMonth]);
+
+  const yearOptions = useMemo(() => {
+    const yrs = new Set<string>([
+      String(new Date().getFullYear() - 1),
+      String(new Date().getFullYear()),
+      String(new Date().getFullYear() + 1),
+      selectedMonth.slice(0, 4),
+    ]);
+    staffLedger.forEach((l) => {
+      if (/^\d{4}-/.test(l.date)) yrs.add(l.date.slice(0, 4));
+    });
+    return Array.from(yrs).sort().reverse();
+  }, [selectedMonth, staffLedger]);
+
+  const periodPrefix = periodMode === 'month' ? selectedMonth : selectedYear;
+  const periodLabel = periodMode === 'month' ? selectedMonth : `${selectedYear} (বার্ষিক)`;
+
+  const getStaffSummary = (staff: StaffMember) => {
     const entries = staffLedger.filter(
-      (e) => e.staffId === staff.id && e.date.startsWith(selectedMonth)
+      (e) => e.staffId === staff.id && e.date.startsWith(periodPrefix)
     );
     const tiffinTotal = entries
       .filter((e) => e.type === 'tiffin')
@@ -81,6 +152,9 @@ export const StaffPayrollTab: React.FC = () => {
     const extraOtTotal = entries
       .filter((e) => e.type === 'extra_ot')
       .reduce((s, e) => s + e.amount, 0);
+    const bonusTotal = entries
+      .filter((e) => e.type === 'bonus')
+      .reduce((s, e) => s + e.amount, 0);
     const loadUnloadTotal = entries
       .filter((e) => e.type === 'load_unload')
       .reduce((s, e) => s + e.amount, 0);
@@ -91,18 +165,30 @@ export const StaffPayrollTab: React.FC = () => {
       .filter((e) => e.type === 'salary_paid')
       .reduce((s, e) => s + e.amount, 0);
 
+    const activeMonthsInYear = getActiveMonthsCount(entries, selectedYear);
+    const baseSalaryTotal =
+      periodMode === 'month' ? staff.basicSalary : staff.basicSalary * activeMonthsInYear;
+
     const grossEarnings =
-      staff.basicSalary + tiffinTotal + overtimeTotal + extraOtTotal + loadUnloadTotal;
+      baseSalaryTotal +
+      tiffinTotal +
+      overtimeTotal +
+      extraOtTotal +
+      bonusTotal +
+      loadUnloadTotal;
     const netPayable = grossEarnings - advanceTotal - paidTotal;
     const twoHaziraRate = Math.round((staff.basicSalary / 30) * 2);
 
     return {
       entries,
+      baseSalaryTotal,
+      activeMonthsInYear,
       tiffinTotal,
       tiffinDays,
       overtimeTotal,
       overtimeCount,
       extraOtTotal,
+      bonusTotal,
       loadUnloadTotal,
       loadUnloadCount,
       advanceTotal,
@@ -115,8 +201,8 @@ export const StaffPayrollTab: React.FC = () => {
   };
 
   const selectedSummary = useMemo(
-    () => (selectedStaff ? getStaffMonthSummary(selectedStaff) : null),
-    [selectedStaff, staffLedger, selectedMonth]
+    () => (selectedStaff ? getStaffSummary(selectedStaff) : null),
+    [selectedStaff, staffLedger, periodPrefix, periodMode, selectedYear]
   );
 
   const compressPhoto = (file: File): Promise<string> =>
@@ -194,14 +280,80 @@ export const StaffPayrollTab: React.FC = () => {
     setTimeout(() => setTiffinToast(''), 3500);
   };
 
-  const entryUnitsNum = Math.max(1, Number(entryUnitsInput) || 1);
+  const handleAutoMonthlyTiffin = () => {
+    const count = generateMonthlyTiffinForAll(selectedMonth);
+    setTiffinToast(
+      count > 0
+        ? `${selectedMonth} (${toBnDigits(monthDaysCount)} দিন) মাসের জন্য নতুন ${count} দিন-এন্ট্রি সবার নাস্তা খাতায় যোগ হয়েছে।`
+        : `${selectedMonth} মাসের সব সক্রিয় স্টাফের পুরো মাসের নাস্তা ইতিমধ্যে যোগ করা আছে।`
+    );
+    setTimeout(() => setTiffinToast(''), 4000);
+  };
+
+  const openCredModal = (staff: StaffMember) => {
+    const existing = workerAccounts.get(staff.id);
+    const suggestedId =
+      existing?.userId ||
+      staff.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 10) ||
+      `staff_${staff.phone.slice(-4)}`;
+    setCredModalStaff(staff);
+    setCredUserId(suggestedId);
+    setCredPassword('');
+    setCredActive(existing ? existing.active : true);
+    setCredShowPass(false);
+    setCredError('');
+  };
+
+  const handleSaveWorkerCred = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credModalStaff || !authToken) return;
+    setCredError('');
+    setCredSaving(true);
+    try {
+      const res = await fetch('/api/worker/manage-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          workerType: 'staff',
+          workerId: credModalStaff.id,
+          name: credModalStaff.name,
+          userId: credUserId.trim(),
+          password: credPassword.trim() || undefined,
+          active: credActive,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; account?: WorkerAccountInfo };
+      if (!res.ok) {
+        setCredError(data.error ?? 'লগইন তথ্য সেভ করা যায়নি।');
+      } else {
+        await loadWorkerAccounts();
+        setCredModalStaff(null);
+        setTiffinToast(
+          `${credModalStaff.name}-এর পোর্টাল ইউজার আইডি (${data.account?.userId || credUserId}) সেভ হয়েছে।`
+        );
+        setTimeout(() => setTiffinToast(''), 3500);
+      }
+    } catch {
+      setCredError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+    } finally {
+      setCredSaving(false);
+    }
+  };
+
+  const entryUnitsNum = Math.max(1, Number(toEnDigits(entryUnitsInput)) || 1);
 
   const handleRecordEntry = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStaff) return;
 
     const twoHazira = Math.round((selectedStaff.basicSalary / 30) * 2);
-    let finalAmount = Number(entryAmount) || 0;
+    let finalAmount = Number(toEnDigits(entryAmount)) || 0;
     if (entryType === 'overtime' && !entryAmount) {
       finalAmount = twoHazira * entryUnitsNum;
     } else if (entryType === 'tiffin' && !entryAmount) {
@@ -214,6 +366,7 @@ export const StaffPayrollTab: React.FC = () => {
       tiffin: 'দৈনিক নাস্তা ভাতা',
       overtime: `${entryUnitsNum}টি ওভারটাইম (২ হাজিরার সমান)`,
       extra_ot: 'এক্সট্রা ওভারটাইম বেতন',
+      bonus: 'বোনাস / উৎসব ভাতা',
       load_unload: 'গাড়ি লোড/আনলোড মজুরি',
       advance: 'অগ্রিম বেতন গ্রহণ',
       salary_paid: 'মাসিক বেতন পরিশোধ',
@@ -239,8 +392,8 @@ export const StaffPayrollTab: React.FC = () => {
       designation: newDesig.trim(),
       phone: newPhone.trim(),
       address: newAddress.trim(),
-      basicSalary: Math.max(0, Number(newSalaryInput) || 0),
-      dailyTiffinRate: Math.max(0, Number(newTiffinInput) || 10),
+      basicSalary: Math.max(0, Number(toEnDigits(newSalaryInput)) || 0),
+      dailyTiffinRate: Math.max(0, Number(toEnDigits(newTiffinInput)) || 10),
       photoUrl: newPhoto || LOGO_FULL_TRANSPARENT,
       active: true,
       joinedAt: new Date().toISOString().slice(0, 10),
@@ -253,10 +406,10 @@ export const StaffPayrollTab: React.FC = () => {
   };
 
   const getSalaryWhatsAppHref = (staff: StaffMember) => {
-    const sum = getStaffMonthSummary(staff);
+    const sum = getStaffSummary(staff);
     const cleanPhone = staff.phone.replace(/[^0-9]/g, '');
     const waPhone = cleanPhone.startsWith('88') ? cleanPhone : `88${cleanPhone}`;
-    const msg = `*${settings.shopName} — মাসিক বেতন বিবরণী (${selectedMonth})*\nনাম: ${staff.name}\nপদবী: ${staff.designation}\n\nমূল বেতন: ${formatBDT(staff.basicSalary)}\nনাস্তা (${sum.tiffinDays} দিন): +${formatBDT(sum.tiffinTotal)}\nওভারটাইম (${sum.overtimeCount}টি × ২ হাজিরা): +${formatBDT(sum.overtimeTotal)}\nএক্সট্রা ওভারটাইম: +${formatBDT(sum.extraOtTotal)}\nলোড/আনলোড মজুরি (${sum.loadUnloadCount} বার): +${formatBDT(sum.loadUnloadTotal)}\nমোট প্রাপ্য: ${formatBDT(sum.grossEarnings)}\nঅগ্রিম গ্রহণ (${sum.advanceCount} বার): -${formatBDT(sum.advanceTotal)}\nপরিশোধিত: -${formatBDT(sum.paidTotal)}\n*মাস শেষে নিট বকেয়া: ${formatBDT(sum.netPayable)}*`;
+    const msg = `*${settings.shopName} — বেতন বিবরণী (${periodLabel})*\nনাম: ${staff.name}\nপদবী: ${staff.designation}\n\nমূল বেতন: ${formatBDT(sum.baseSalaryTotal)}\nনাস্তা (${sum.tiffinDays} দিন): +${formatBDT(sum.tiffinTotal)}\nওভারটাইম (${sum.overtimeCount}টি × ২ হাজিরা): +${formatBDT(sum.overtimeTotal)}\nএক্সট্রা ওভারটাইম: +${formatBDT(sum.extraOtTotal)}\nবোনাস/ভাতা: +${formatBDT(sum.bonusTotal)}\nলোড/আনলোড মজুরি (${sum.loadUnloadCount} বার): +${formatBDT(sum.loadUnloadTotal)}\nমোট প্রাপ্য: ${formatBDT(sum.grossEarnings)}\nঅগ্রিম গ্রহণ (${sum.advanceCount} বার): -${formatBDT(sum.advanceTotal)}\nপরিশোধিত: -${formatBDT(sum.paidTotal)}\n*নিট বকেয়া: ${formatBDT(sum.netPayable)}*`;
     return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -268,17 +421,51 @@ export const StaffPayrollTab: React.FC = () => {
             স্টাফ ও বেতন ব্যবস্থাপনা ({staffMembers.length} জন)
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            দৈনিক নাস্তা (৳১০), ২ হাজিরার ওভারটাইম, এক্সট্রা ওভারটাইম, লোড/আনলোড মজুরি, অগ্রিম, পদবী এডিট ও ছবিসহ স্যালারি প্রিন্ট
+            দৈনিক ও পুরো মাসের নাস্তা (৳১০), ২ হাজিরার OT, বোনাস, লোড/আনলোড মজুরি, স্টাফ লগইন পাসওয়ার্ড ও ছবিসহ মাসিক/বার্ষিক স্যালারি প্রিন্ট
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="month"
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white font-mono"
-          />
+          <div className="flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs">
+            <button
+              type="button"
+              onClick={() => setPeriodMode('month')}
+              className={`px-3 py-1.5 rounded-md font-semibold ${
+                periodMode === 'month' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              মাস অনুযায়ী
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeriodMode('year')}
+              className={`px-3 py-1.5 rounded-md font-semibold ${
+                periodMode === 'year' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              পুরো বছর
+            </button>
+          </div>
+          {periodMode === 'month' ? (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white font-mono"
+            />
+          ) : (
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              className="h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white font-mono font-semibold"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y} সাল
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => setAddOpen(true)}
@@ -290,7 +477,7 @@ export const StaffPayrollTab: React.FC = () => {
         </div>
       </div>
 
-      {/* Auto Daily Tiffin Bar */}
+      {/* Auto Daily & Full Month Tiffin Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
@@ -298,14 +485,14 @@ export const StaffPayrollTab: React.FC = () => {
           </div>
           <div>
             <h2 className="text-sm font-bold text-slate-900">
-              প্রতি স্টাফ দৈনিক নাস্তার টাকা (৳১০/দিন) অটো-এন্ট্রি
+              দৈনিক ও পুরো মাসের নাস্তার টাকা (৳১০/দিন) অটো-এন্ট্রি
             </h2>
             <p className="text-xs text-slate-500">
-              এক ক্লিকে সব সক্রিয় স্টাফের নামে আজকের ৳১০ নাস্তা ভাতা মূল বেতনের সাথে যুক্ত করুন।
+              এক ক্লিকে আজকের নাস্তা অথবা পুরো {selectedMonth} মাসের ({toBnDigits(monthDaysCount)} দিন = ৳{toBnDigits(monthDaysCount * 10)}/জন) নাস্তা যোগ করুন।
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             type="date"
             value={tiffinDate}
@@ -315,9 +502,16 @@ export const StaffPayrollTab: React.FC = () => {
           <button
             type="button"
             onClick={handleAutoTiffin}
-            className="h-9 px-4 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap"
+            className="h-9 px-3.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg whitespace-nowrap"
           >
-            সবার নাস্তা (৳১০) যোগ করুন
+            আজকের নাস্তা (৳১০)
+          </button>
+          <button
+            type="button"
+            onClick={handleAutoMonthlyTiffin}
+            className="h-9 px-3.5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg whitespace-nowrap"
+          >
+            পুরো মাসের নাস্তা ({toBnDigits(monthDaysCount)} দিন) যোগ
           </button>
         </div>
       </div>
@@ -333,7 +527,7 @@ export const StaffPayrollTab: React.FC = () => {
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
             <h3 className="text-xs font-bold text-slate-800">
-              সকল স্টাফ ও {selectedMonth} মাসের বেতন সারসংক্ষেপ
+              সকল স্টাফ ও {periodLabel} বেতন সারসংক্ষেপ
             </h3>
             <span className="text-[11px] text-slate-500">হিসাব দেখতে নামের উপর ক্লিক করুন</span>
           </div>
@@ -343,7 +537,7 @@ export const StaffPayrollTab: React.FC = () => {
                 <tr>
                   <th className="py-2.5 px-3">স্টাফ</th>
                   <th className="py-2.5 px-2 text-right">মূল বেতন</th>
-                  <th className="py-2.5 px-2 text-right">নাস্তা+OT+লোড</th>
+                  <th className="py-2.5 px-2 text-right">নাস্তা+OT+বোনাস</th>
                   <th className="py-2.5 px-2 text-right">অগ্রিম</th>
                   <th className="py-2.5 px-3 text-right">বকেয়া প্রাপ্য</th>
                   <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
@@ -351,10 +545,15 @@ export const StaffPayrollTab: React.FC = () => {
               </thead>
               <tbody>
                 {staffMembers.map((staff) => {
-                  const sum = getStaffMonthSummary(staff);
+                  const sum = getStaffSummary(staff);
                   const active = selectedStaff?.id === staff.id;
+                  const cred = workerAccounts.get(staff.id);
                   const totalExtras =
-                    sum.tiffinTotal + sum.overtimeTotal + sum.extraOtTotal + sum.loadUnloadTotal;
+                    sum.tiffinTotal +
+                    sum.overtimeTotal +
+                    sum.extraOtTotal +
+                    sum.bonusTotal +
+                    sum.loadUnloadTotal;
                   return (
                     <tr
                       key={staff.id}
@@ -379,14 +578,19 @@ export const StaffPayrollTab: React.FC = () => {
                                 </span>
                               )}
                             </span>
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] text-slate-500 block">
                               {staff.designation} · {staff.phone}
                             </span>
+                            {cred && (
+                              <span className="text-[10px] font-mono text-blue-800 block">
+                                ID: {cred.userId} {!cred.active ? '(বন্ধ)' : ''}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums">
-                        {formatBDT(staff.basicSalary)}
+                        {formatBDT(sum.baseSalaryTotal)}
                       </td>
                       <td className="py-2.5 px-2 text-right font-mono tabular-nums text-emerald-700">
                         +{formatBDT(totalExtras)}
@@ -404,6 +608,16 @@ export const StaffPayrollTab: React.FC = () => {
                         className="py-2.5 px-3 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {canManageWorkerAuth && (
+                          <button
+                            type="button"
+                            onClick={() => openCredModal(staff)}
+                            title="লগইন ইউজার আইডি ও পাসওয়ার্ড সেট"
+                            className="p-1.5 rounded border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 mr-1"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditStaff(staff)}
@@ -471,6 +685,15 @@ export const StaffPayrollTab: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex flex-col gap-1.5 shrink-0">
+                  {canManageWorkerAuth && (
+                    <button
+                      type="button"
+                      onClick={() => openCredModal(selectedStaff)}
+                      className="h-8 px-2.5 border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11px] font-semibold rounded-lg inline-flex items-center justify-center gap-1"
+                    >
+                      <KeyRound className="w-3 h-3" /> লগইন আইডি / পাস
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditStaff(selectedStaff)}
@@ -488,12 +711,14 @@ export const StaffPayrollTab: React.FC = () => {
                 </div>
               </div>
 
-              {/* Monthly Breakdown */}
+              {/* Monthly or Yearly Breakdown */}
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                  <span className="text-slate-500 block">মূল বেতন</span>
+                  <span className="text-slate-500 block">
+                    মূল বেতন ({periodMode === 'month' ? 'মাসিক' : `${selectedSummary.activeMonthsInYear} মাস`})
+                  </span>
                   <span className="font-mono font-bold text-slate-900">
-                    {formatBDT(selectedStaff.basicSalary)}
+                    {formatBDT(selectedSummary.baseSalaryTotal)}
                   </span>
                 </div>
                 <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
@@ -517,10 +742,10 @@ export const StaffPayrollTab: React.FC = () => {
                 </div>
                 <div className="p-2.5 bg-teal-50/70 border border-teal-200 rounded-lg">
                   <span className="text-teal-800 block">
-                    লোড-আনলোড মজুরি ({selectedSummary.loadUnloadCount} বার)
+                    বোনাস ({formatBDT(selectedSummary.bonusTotal)}) + লোড ({selectedSummary.loadUnloadCount})
                   </span>
                   <span className="font-mono font-bold text-teal-900">
-                    +{formatBDT(selectedSummary.loadUnloadTotal)}
+                    +{formatBDT(selectedSummary.bonusTotal + selectedSummary.loadUnloadTotal)}
                   </span>
                 </div>
                 <div className="col-span-2 p-2.5 bg-rose-50/60 border border-rose-200 rounded-lg flex items-center justify-between">
@@ -534,7 +759,9 @@ export const StaffPayrollTab: React.FC = () => {
               </div>
 
               <div className="p-3 bg-blue-950 text-white rounded-lg flex items-center justify-between text-sm">
-                <span className="font-semibold">মাস শেষে নিট প্রাপ্য বেতন:</span>
+                <span className="font-semibold">
+                  {periodMode === 'month' ? 'মাস শেষে নিট প্রাপ্য বেতন:' : `${selectedYear} সালের নিট প্রাপ্য:`}
+                </span>
                 <span className="font-mono font-bold text-lg tabular-nums">
                   {formatBDT(selectedSummary.netPayable)}
                 </span>
@@ -547,7 +774,7 @@ export const StaffPayrollTab: React.FC = () => {
               >
                 <p className="font-bold text-slate-900 flex items-center gap-1.5">
                   <Wallet className="w-4 h-4 text-blue-900" />
-                  ওভারটাইম / অগ্রিম / নাস্তা / লোড-আনলোড / বেতন এন্ট্রি
+                  ওভারটাইম / বোনাস / অগ্রিম / নাস্তা / লোড-আনলোড / বেতন এন্ট্রি
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -557,6 +784,7 @@ export const StaffPayrollTab: React.FC = () => {
                   >
                     <option value="overtime">ওভারটাইম (+ ২ হাজিরার সমান)</option>
                     <option value="extra_ot">এক্সট্রা ওভারটাইম (+)</option>
+                    <option value="bonus">বোনাস / ঈদ-উৎসব ভাতা (+)</option>
                     <option value="load_unload">লোড-আনলোড মজুরি (+)</option>
                     <option value="advance">অগ্রিম টাকা (-)</option>
                     <option value="tiffin">নাস্তার টাকা (+৳১০)</option>
@@ -894,7 +1122,7 @@ export const StaffPayrollTab: React.FC = () => {
           >
             <div className="no-print px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <span className="text-xs font-bold text-slate-900">
-                মাসিক স্যালারি ভাউচার প্রিভিউ ({selectedMonth})
+                স্যালারি ভাউচার প্রিভিউ ({periodLabel})
               </span>
               <div className="flex items-center gap-2">
                 <a
@@ -924,7 +1152,7 @@ export const StaffPayrollTab: React.FC = () => {
 
             <div className="p-6 bg-slate-100">
               {(() => {
-                const sum = getStaffMonthSummary(printStaff);
+                const sum = getStaffSummary(printStaff);
                 return (
                   <div
                     id="print-sheet"
@@ -948,7 +1176,7 @@ export const StaffPayrollTab: React.FC = () => {
                       </div>
                       <div className="text-right text-xs">
                         <div className="font-bold text-sm">বেতন বিবরণী (Salary Slip)</div>
-                        <div className="font-mono text-slate-600">মাস: {selectedMonth}</div>
+                        <div className="font-mono text-slate-600">সময়কাল: {periodLabel}</div>
                         <div className="font-mono text-slate-500">
                           প্রিন্ট: {new Date().toLocaleString('bn-BD')}
                         </div>
@@ -991,9 +1219,11 @@ export const StaffPayrollTab: React.FC = () => {
                       <tbody className="divide-y divide-slate-200 font-mono">
                         <tr>
                           <td className="py-2 font-sans font-medium">মূল বেতন (Basic Salary)</td>
-                          <td className="py-2 text-right">মাসিক</td>
+                          <td className="py-2 text-right">
+                            {periodMode === 'month' ? 'মাসিক' : `${sum.activeMonthsInYear} মাস`}
+                          </td>
                           <td className="py-2 text-right font-semibold">
-                            {formatBDT(printStaff.basicSalary)}
+                            {formatBDT(sum.baseSalaryTotal)}
                           </td>
                         </tr>
                         <tr>
@@ -1016,9 +1246,16 @@ export const StaffPayrollTab: React.FC = () => {
                         </tr>
                         <tr>
                           <td className="py-2 font-sans">এক্সট্রা ওভারটাইম</td>
-                          <td className="py-2 text-right">বোনাস / অতিরিক্ত</td>
+                          <td className="py-2 text-right">অতিরিক্ত হাজিরা / ঘন্টা</td>
                           <td className="py-2 text-right text-emerald-800">
                             +{formatBDT(sum.extraOtTotal)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-2 font-sans">বোনাস ও উৎসব ভাতা</td>
+                          <td className="py-2 text-right">বোনাস / ইনসেনটিভ</td>
+                          <td className="py-2 text-right text-emerald-800">
+                            +{formatBDT(sum.bonusTotal)}
                           </td>
                         </tr>
                         <tr>
@@ -1044,7 +1281,9 @@ export const StaffPayrollTab: React.FC = () => {
                         </tr>
                         <tr className="border-t-2 border-slate-900 text-sm font-bold">
                           <td className="py-3 font-sans" colSpan={2}>
-                            মাস শেষে নিট বকেয়া বেতন
+                            {periodMode === 'month'
+                              ? 'মাস শেষে নিট বকেয়া বেতন'
+                              : `${selectedYear} সালের নিট বকেয়া বেতন`}
                           </td>
                           <td className="py-3 text-right">{formatBDT(sum.netPayable)}</td>
                         </tr>
@@ -1064,6 +1303,114 @@ export const StaffPayrollTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Staff Login ID & Password Modal (Super Admin / Manager Only) */}
+      {credModalStaff && canManageWorkerAuth && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+          onClick={() => setCredModalStaff(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-6 space-y-4 my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  স্টাফ পোর্টাল লগইন সেট করুন
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {credModalStaff.name} · পোর্টাল ঠিকানা: <span className="font-mono">/staff</span> বা <span className="font-mono">/স্টাফ</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCredModalStaff(null)}
+                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {credError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium">
+                {credError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveWorkerCred} className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">
+                  ইউজার আইডি (User ID — ইংরেজি অক্ষর/সংখ্যা)
+                </label>
+                <input
+                  required
+                  minLength={3}
+                  maxLength={32}
+                  placeholder="যেমন: rahim_op1"
+                  value={credUserId}
+                  onChange={(e) => setCredUserId(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">
+                  পাসওয়ার্ড{' '}
+                  {workerAccounts.has(credModalStaff.id)
+                    ? '(পরিবর্তন না করলে খালি রাখুন)'
+                    : '(সর্বনিম্ন ৪ অক্ষর)'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={credShowPass ? 'text' : 'password'}
+                    required={!workerAccounts.has(credModalStaff.id)}
+                    minLength={4}
+                    placeholder="স্টাফের লগইন পাসওয়ার্ড দিন"
+                    value={credPassword}
+                    onChange={(e) => setCredPassword(e.target.value)}
+                    className="w-full h-10 px-3 pr-10 border border-slate-300 rounded-lg font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCredShowPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    {credShowPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={credActive}
+                  onChange={(e) => setCredActive(e.target.checked)}
+                />
+                <span>লগইন এক্সেস চালু রাখুন (Active)</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={credSaving}
+                className="w-full h-10 bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-semibold rounded-lg"
+              >
+                {credSaving ? 'সংরক্ষণ হচ্ছে...' : 'লগইন তথ্য সেভ করুন'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+
+function getActiveMonthsCount(entries: { date: string }[], selectedYear: string): number {
+  const currentYear = String(new Date().getFullYear());
+  if (selectedYear === currentYear) {
+    const currentMonth = new Date().getMonth() + 1;
+    return currentMonth;
+  }
+  const uniqueMonths = new Set(entries.map((e) => e.date.slice(0, 7)));
+  return Math.max(uniqueMonths.size, 12);
+}

@@ -45,6 +45,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     productionLogs,
     returnDamages,
     makingOrders,
+    dailyCashIns,
     deletedItems,
     coupons,
     reviews,
@@ -103,6 +104,10 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
         else cashIn += p.amount;
       })
     );
+    dailyCashIns.forEach((d) => {
+      if (isBankChannel(d.paymentMethod)) bankIn += d.amount;
+      else cashIn += d.amount;
+    });
 
     let cashOut = 0;
     let bankOut = 0;
@@ -132,6 +137,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     return { cashBalance, bankBalance, total: cashBalance + bankBalance };
   }, [
     bakiTransactions,
+    dailyCashIns,
     expenses,
     loadUnloadLogs,
     makingOrders,
@@ -188,7 +194,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       .filter((p) => inRangeIso(p.date))
       .reduce((s, p) => s + p.amount, 0);
 
-    const totalIncome = salesPaid + bakiCollected + makingCollected;
+    const dailyCashInCollected = dailyCashIns
+      .filter((d) => inRangeIso(d.date))
+      .reduce((s, d) => s + d.amount, 0);
+
+    const totalIncome = salesPaid + bakiCollected + makingCollected + dailyCashInCollected;
 
     // Connected Factory & Operational Expense Categories
     const rawMaterialCost = rawMaterials
@@ -199,7 +209,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       .filter((e) => e.type === 'tiffin' && inRangeIso(e.date))
       .reduce((s, e) => s + e.amount, 0);
     const staffOvertime = staffLedger
-      .filter((e) => (e.type === 'overtime' || e.type === 'extra_ot') && inRangeIso(e.date))
+      .filter((e) => (e.type === 'overtime' || e.type === 'extra_ot' || e.type === 'bonus') && inRangeIso(e.date))
       .reduce((s, e) => s + e.amount, 0);
     const staffAdvanceAndPay = staffLedger
       .filter((e) => (e.type === 'advance' || e.type === 'salary_paid') && inRangeIso(e.date))
@@ -220,15 +230,20 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
         .filter((e) => e.category === cat && inRangeIso(e.date))
         .reduce((s, e) => s + e.amount, 0);
 
-    const diceMachineExp = expByCat('ডাইশ ও মেশিন');
+    const diceMachineExp = expByCat('ডাইশ ও মেশিন') + expByCat('ফ্যাক্টরি খুচরা ও মেশিন খরচ');
     const workshopExp = expByCat('ওয়ার্কশপ') + expByCat('ওয়ার্কশপ ও গোডাউন');
     const teaExp = expByCat('চা-নাস্তা আপ্যায়ন');
-    const billsRentExp = expByCat('বিদ্যুৎ বিল') + expByCat('ঘর ভাড়া');
+    const billsRentExp =
+      expByCat('বিদ্যুৎ বিল') + expByCat('ওয়াশা পানি ও গ্যাস বিল') + expByCat('ঘর ভাড়া');
     const bankLoanPaid = expByCat('ব্যাংক লোন কিস্তি');
     const supplierPaidExp = expByCat('সাপ্লায়ার বকেয়া পরিশোধ');
     const bossExp = expByCat('বসের খরচ');
+    const haolatAndLicenseExp = expByCat('হাওলাদ ও দেনা পরিশোধ') + expByCat('লাইসেন্স ও বাৎসরিক কর');
     const otherExp =
-      expByCat('পরিবহন ও লেবার') + expByCat('লোড-আনলোড মজুরি') + expByCat('অন্যান্য');
+      expByCat('পরিবহন ও লেবার') +
+      expByCat('লোড-আনলোড মজুরি') +
+      expByCat('অন্যান্য') +
+      haolatAndLicenseExp;
 
     const totalExpense =
       rawMaterialCost +
@@ -273,6 +288,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       salesPaid,
       bakiCollected,
       makingCollected,
+      dailyCashInCollected,
       totalIncome,
       rawMaterialCost,
       staffTiffin,
@@ -303,6 +319,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     bakiTransactions,
     bankLoans,
     customers,
+    dailyCashIns,
     expenses,
     loadUnloadLogs,
     makingOrders,
@@ -579,6 +596,14 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                     +{formatBDT(reportData.makingCollected)}
                   </span>
                 </div>
+                {reportData.dailyCashInCollected > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-700">প্রতিদিন খাতা (রনি/মালিক ও হাওলাদ জমা)</span>
+                    <span className="font-mono font-bold tabular-nums text-emerald-800">
+                      +{formatBDT(reportData.dailyCashInCollected)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-2 border-t border-emerald-300 text-sm font-bold text-emerald-950">
                   <span>মোট নগদ/ব্যাংক আয় (Cash & Bank Inflow)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.totalIncome)}</span>

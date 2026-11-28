@@ -443,8 +443,12 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
                             / {product.unitType}
                           </span>
                         </div>
-                        <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                          স্টক: {product.stockQty}
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            product.stockQty > 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {product.stockQty > 0 ? 'সরবরাহ সচল' : 'স্টক শেষ'}
                         </span>
                       </div>
 

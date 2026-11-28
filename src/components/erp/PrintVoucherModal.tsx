@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { FileText, Printer, Receipt, Truck, X } from 'lucide-react';
+import { FileText, Printer, Receipt, SlidersHorizontal, Truck, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import {
   LOGO_FULL_TRANSPARENT,
@@ -10,7 +10,7 @@ import {
 import type { Order } from '../../types';
 import { formatBDT, formatBundleLabel, formatDateTime, toBnDigits } from '../../utils/format';
 
-export type PrintVoucherMode = 'challan' | 'a4' | 'thermal80' | 'thermal58';
+export type PrintVoucherMode = 'challan' | 'a4' | 'blank' | 'thermal80' | 'thermal58';
 
 interface PrintVoucherModalProps {
   order: Order | null;
@@ -42,6 +42,19 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
   const { settings, products } = useStore();
   const [mode, setMode] = useState<PrintVoucherMode>(initialMode);
   const [qrDataUrl, setQrDataUrl] = useState('');
+  const [blankConfig, setBlankConfig] = useState({
+    showBranding: true,
+    showContact: true,
+    showOrderMeta: false,
+    showCustomerInfo: false,
+    showItems: false,
+    showRatesTotals: false,
+    showTransport: true,
+    showSeal: false,
+    showQr: false,
+    showSignatures: true,
+    blankRowCount: 6,
+  });
 
   useEffect(() => {
     setMode(initialMode);
@@ -238,6 +251,18 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setMode('blank')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
+                mode === 'blank'
+                  ? 'bg-white text-blue-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              ব্ল্যাংক / কাস্টম
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('thermal80')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 transition-colors ${
                 mode === 'thermal80'
@@ -281,6 +306,90 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Blank / Custom Voucher Toggle Bar */}
+        {mode === 'blank' && (
+          <div className="no-print px-5 py-3 bg-blue-50/70 border-b border-blue-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-blue-950">
+                ব্ল্যাংক / কাস্টম ইনভয়েস সেটিংস (যেকোনো অংশ টিক দিয়ে রাখুন বা বাদ দিন):
+              </span>
+              <div className="flex items-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlankConfig((prev) => ({
+                      ...prev,
+                      showBranding: true,
+                      showContact: true,
+                      showOrderMeta: false,
+                      showCustomerInfo: false,
+                      showItems: false,
+                      showRatesTotals: false,
+                      showTransport: true,
+                      showSeal: false,
+                      showQr: false,
+                      showSignatures: true,
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded bg-white border border-blue-300 text-blue-900 font-semibold hover:bg-blue-100"
+                >
+                  খালি ফর্ম (ব্ল্যাংক প্যাড)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlankConfig((prev) => ({
+                      ...prev,
+                      showBranding: true,
+                      showContact: true,
+                      showOrderMeta: true,
+                      showCustomerInfo: true,
+                      showItems: true,
+                      showRatesTotals: true,
+                      showTransport: true,
+                      showSeal: true,
+                      showQr: true,
+                      showSignatures: true,
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded bg-blue-900 text-white font-semibold hover:bg-blue-950"
+                >
+                  সব তথ্য চালু করুন
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] text-slate-800">
+              {[
+                { key: 'showBranding', label: 'কোম্পানি লোগো ও নাম' },
+                { key: 'showContact', label: 'ঠিকানা ও মোবাইল' },
+                { key: 'showOrderMeta', label: 'চালান নং ও তারিখ' },
+                { key: 'showCustomerInfo', label: 'ক্রেতার তথ্য (পূর্ণ)' },
+                { key: 'showItems', label: 'অর্ডারের পণ্য তালিকা' },
+                { key: 'showRatesTotals', label: 'দর ও টাকার হিসাব' },
+                { key: 'showTransport', label: 'ট্রান্সপোর্ট ঘর' },
+                { key: 'showSeal', label: 'PAID / DUE সীল' },
+                { key: 'showQr', label: 'QR কোড' },
+                { key: 'showSignatures', label: 'স্বাক্ষরের লাইন' },
+              ].map((opt) => (
+                <label
+                  key={opt.key}
+                  className="flex items-center gap-1.5 bg-white border border-slate-200 rounded px-2 py-1.5 cursor-pointer select-none"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(blankConfig[opt.key as keyof typeof blankConfig])}
+                    onChange={(e) =>
+                      setBlankConfig((prev) => ({ ...prev, [opt.key]: e.target.checked }))
+                    }
+                    className="accent-blue-900"
+                  />
+                  <span className="font-medium truncate">{opt.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Printable Sheet Preview */}
         <div className="p-4 sm:p-6 bg-slate-100 max-h-[80vh] overflow-y-auto flex justify-center">
@@ -348,8 +457,9 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                   </span>
                 </div>
                 <div className="sm:col-span-2">
-                  <span className="text-slate-500 text-xs block">জেলা ও ঠিকানা</span>
+                  <span className="text-slate-500 text-xs block">উপজেলা, জেলা ও ঠিকানা</span>
                   <span className="font-semibold text-slate-900">
+                    {order.upazila ? `উপজেলা: ${order.upazila}, ` : ''}
                     {order.district ? `জেলা: ${order.district} · ` : ''}
                     {order.customerAddress}
                   </span>
@@ -540,6 +650,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                     মোবাইল: <span className="font-mono font-semibold">{order.customerPhone}</span>
                   </p>
                   <p className="text-slate-700">
+                    {order.upazila ? `উপজেলা: ${order.upazila}, ` : ''}
                     {order.district ? `জেলা: ${order.district} · ` : ''}
                     ঠিকানা: {order.customerAddress}
                   </p>
@@ -740,6 +851,212 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                 </div>
               </div>
             </div>
+          ) : mode === 'blank' ? (
+            /* Blank / Customizable Invoice Sheet */
+            <div
+              id="print-sheet"
+              className="print-a4 relative w-full max-w-[800px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
+            >
+              {/* Header */}
+              {(blankConfig.showBranding || blankConfig.showContact || blankConfig.showOrderMeta) && (
+                <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4 gap-4">
+                  <div className="flex items-start gap-3.5">
+                    {blankConfig.showBranding && (
+                      <img
+                        src={LOGO_FULL_TRANSPARENT}
+                        alt="Megal Accessories"
+                        className="h-16 sm:h-20 w-auto object-contain shrink-0"
+                      />
+                    )}
+                    <div>
+                      {blankConfig.showBranding && (
+                        <>
+                          <h1 className="text-xl font-bold tracking-tight text-blue-950">
+                            {settings.shopNameBn} ({settings.shopName})
+                          </h1>
+                          <p className="text-xs font-semibold text-orange-700 mt-0.5">{settings.motto}</p>
+                        </>
+                      )}
+                      {blankConfig.showContact && (
+                        <>
+                          <p className="text-xs text-slate-700 mt-1">ঠিকানা: {settings.chawkAddress}</p>
+                          <p className="text-xs font-mono text-slate-800 mt-0.5">
+                            মোবাইল: {settings.phone} · ম্যানেজার: {settings.managerPhone}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="inline-block px-3 py-1 bg-slate-900 text-white text-xs font-bold rounded">
+                      ইনভয়েস / চালান
+                    </span>
+                    {blankConfig.showOrderMeta ? (
+                      <>
+                        <span className="font-mono text-base font-bold text-slate-900 block mt-1.5">
+                          নং: {order.orderCode}
+                        </span>
+                        <span className="text-xs text-slate-700 block mt-0.5 font-mono">
+                          তারিখ: {formatDateTime(order.createdAt)}
+                        </span>
+                      </>
+                    ) : (
+                      <div className="mt-2 space-y-1.5 text-xs text-slate-700 text-right">
+                        <div>চালান নং: ..............................</div>
+                        <div>তারিখ: ..................................</div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Customer Details Box (Populated or Blank Lines) */}
+              {blankConfig.showCustomerInfo ? (
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs border border-slate-300 rounded-lg p-3.5 bg-slate-50/40">
+                  <div>
+                    <strong>নাম:</strong> {order.customerName}
+                  </div>
+                  <div>
+                    <strong>মোবাইল:</strong> <span className="font-mono">{order.customerPhone}</span>
+                  </div>
+                  <div>
+                    <strong>ফ্যাক্টরি / প্রতিষ্ঠান:</strong> {order.factoryName || order.customerName}
+                  </div>
+                  <div>
+                    <strong>জেলা / উপজেলা:</strong>{' '}
+                    {[order.upazila, order.district].filter(Boolean).join(', ') || '—'}
+                  </div>
+                  <div className="sm:col-span-2">
+                    <strong>ঠিকানা:</strong> {order.customerAddress}
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-4 border border-slate-300 rounded-lg p-4 space-y-3 text-xs text-slate-700">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>নাম: .......................................................................</div>
+                    <div>মোবাইল: .................................................................</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>ফ্যাক্টরি / প্রতিষ্ঠান: .............................................</div>
+                    <div>জেলা / উপজেলা: .....................................................</div>
+                  </div>
+                  <div>ঠিকানা: ........................................................................................................................................</div>
+                </div>
+              )}
+
+              {/* Items Table */}
+              <table className="w-full text-xs mt-5 border border-slate-400 border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-400 text-slate-900">
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 w-10 text-center">নং</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 text-left">পণ্যের বিবরণ</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 text-center w-28">বান্ডিল</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 text-right w-24">পরিমাণ</th>
+                    <th className="py-2.5 px-2.5 border-r border-slate-300 text-right w-24">দর</th>
+                    <th className="py-2.5 px-2.5 text-right w-28">মোট টাকা</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {blankConfig.showItems
+                    ? order.items.map((item, idx) => (
+                        <tr key={idx} className="border-b border-slate-300">
+                          <td className="py-2.5 px-2.5 border-r border-slate-300 text-center font-mono">
+                            {toBnDigits(idx + 1)}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-r border-slate-300 font-semibold">
+                            {item.name} ({item.color})
+                          </td>
+                          <td className="py-2.5 px-2.5 border-r border-slate-300 text-center">
+                            {item.bundleQty ? formatBundleLabel(item.bundleQty) : '—'}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-r border-slate-300 text-right font-mono">
+                            {item.qty} পিস
+                          </td>
+                          <td className="py-2.5 px-2.5 border-r border-slate-300 text-right font-mono">
+                            {blankConfig.showRatesTotals ? formatBDT(item.unitPrice) : ''}
+                          </td>
+                          <td className="py-2.5 px-2.5 text-right font-mono font-semibold">
+                            {blankConfig.showRatesTotals ? formatBDT(item.lineTotal) : ''}
+                          </td>
+                        </tr>
+                      ))
+                    : Array.from({ length: blankConfig.blankRowCount }).map((_, idx) => (
+                        <tr key={idx} className="border-b border-slate-300 h-9">
+                          <td className="py-2 px-2.5 border-r border-slate-300 text-center font-mono text-slate-400">
+                            {toBnDigits(idx + 1)}
+                          </td>
+                          <td className="py-2 px-2.5 border-r border-slate-300" />
+                          <td className="py-2 px-2.5 border-r border-slate-300" />
+                          <td className="py-2 px-2.5 border-r border-slate-300" />
+                          <td className="py-2 px-2.5 border-r border-slate-300" />
+                          <td className="py-2 px-2.5" />
+                        </tr>
+                      ))}
+                </tbody>
+              </table>
+
+              {/* Footer Grid */}
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                <div className="sm:col-span-6 space-y-2 text-xs">
+                  {blankConfig.showTransport && (
+                    <div className="p-3 border border-slate-300 rounded-lg bg-slate-50/40">
+                      <span className="text-slate-600 block text-[11px]">ট্রান্সপোর্ট / কুরিয়ারের নাম:</span>
+                      <span className="font-bold text-slate-900 block mt-1">
+                        {blankConfig.showOrderMeta && order.transportName
+                          ? order.transportName
+                          : '..................................................................'}
+                      </span>
+                    </div>
+                  )}
+                  {blankConfig.showQr && qrDataUrl && (
+                    <img
+                      src={qrDataUrl}
+                      alt={`Track ${order.orderCode}`}
+                      className="w-16 h-16 border border-slate-200 bg-white p-0.5"
+                    />
+                  )}
+                </div>
+
+                <div className="sm:col-span-6 flex items-start justify-end gap-4">
+                  {blankConfig.showSeal && <div className="shrink-0">{renderSeal(true)}</div>}
+                  <div className="w-60 border border-slate-300 rounded-lg p-3 space-y-2 text-xs">
+                    <div className="flex justify-between">
+                      <span>সর্বমোট বিল:</span>
+                      <span className="font-mono font-bold">
+                        {blankConfig.showRatesTotals ? formatBDT(order.netTotal) : '..................'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>পেইড / জমা:</span>
+                      <span className="font-mono font-bold">
+                        {blankConfig.showRatesTotals ? formatBDT(order.paidAmount) : '..................'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-300 pt-1.5 font-bold">
+                      <span>বাকি / ডিউ:</span>
+                      <span className="font-mono">
+                        {blankConfig.showRatesTotals ? formatBDT(dueAmount) : '..................'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {blankConfig.showSignatures && (
+                <div className="mt-14 pt-4 grid grid-cols-2 gap-12 text-xs text-slate-700">
+                  <div>
+                    <div className="border-t border-slate-500 pt-1.5 w-48 font-semibold">
+                      ক্রেতার স্বাক্ষর
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="border-t border-slate-500 pt-1.5 w-52 ml-auto font-semibold">
+                      ম্যানেজার স্বাক্ষর ({settings.shopNameBn})
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             /* 80mm or 58mm Thermal POS Receipt */
             <div
@@ -770,7 +1087,8 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                 {order.factoryName && <div>ফ্যাক্টরি: {order.factoryName}</div>}
                 <div>ফোন: {order.customerPhone}</div>
                 <div>
-                  ঠিকানা: {order.district ? `${order.district}, ` : ''}
+                  ঠিকানা: {order.upazila ? `${order.upazila}, ` : ''}
+                  {order.district ? `${order.district}, ` : ''}
                   {order.customerAddress}
                 </div>
                 {order.transportName && <div>ট্রান্সপোর্ট: {order.transportName}</div>}

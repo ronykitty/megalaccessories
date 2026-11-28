@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
@@ -133,7 +135,8 @@ export function verifyToken(token: string): SessionPayload | null {
     return null;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload & { tokenKind?: string };
+    if (parsed.tokenKind === 'worker') return null;
     if (Date.now() > parsed.exp) return null;
     if (parsed.role !== 'super_admin' && parsed.role !== 'manager' && parsed.role !== 'staff') {
       return null;
@@ -212,4 +215,250 @@ export function authenticateCredentials(
       permissions: user.permissions,
     },
   };
+}
+
+// ---------- Staff & Van Driver Portal Auth ----------
+
+export type WorkerKind = 'staff' | 'van_driver';
+
+export interface WorkerAccountRecord {
+  userId: string;
+  workerType: WorkerKind;
+  workerId: string;
+  displayName: string;
+  passHash: StoredHash;
+  active: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface WorkerSessionPayload {
+  tokenKind: 'worker';
+  userId: string;
+  workerType: WorkerKind;
+  workerId: string;
+  displayName: string;
+  exp: number;
+}
+
+const WORKER_STORE_FILE = path.resolve(process.cwd(), '.megal-worker-auth.json');
+
+function loadWorkerStore(): Map<string, WorkerAccountRecord> {
+  const map = new Map<string, WorkerAccountRecord>();
+  try {
+    if (fs.existsSync(WORKER_STORE_FILE)) {
+      const raw = fs.readFileSync(WORKER_STORE_FILE, 'utf8');
+      const arr = JSON.parse(raw) as WorkerAccountRecord[];
+      if (Array.isArray(arr)) {
+        for (const rec of arr) {
+          if (rec && typeof rec.userId === 'string' && rec.workerId && rec.passHash) {
+            map.set(rec.userId.toLowerCase(), {
+              ...rec,
+              userId: rec.userId.toLowerCase(),
+            });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load worker auth store:', err);
+  }
+  return map;
+}
+
+function saveWorkerStore(store: Map<string, WorkerAccountRecord>): void {
+  try {
+    fs.writeFileSync(
+      WORKER_STORE_FILE,
+      JSON.stringify(Array.from(store.values()), null, 2),
+      'utf8'
+    );
+  } catch (err) {
+    console.error('Failed to save worker auth store:', err);
+  }
+}
+
+export const workerAccountsStore: Map<string, WorkerAccountRecord> = loadWorkerStore();
+
+export function normalizeWorkerUserId(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export function isValidWorkerUserId(userId: string): boolean {
+  return /^[a-z0-9._-]{2,40}$/.test(userId);
+}
+
+export function signWorkerToken(payload: WorkerSessionPayload): string {
+  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+export function verifyWorkerToken(token: string): WorkerSessionPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as WorkerSessionPayload;
+    if (parsed.tokenKind !== 'worker') return null;
+    if (Date.now() > parsed.exp) return null;
+    if (parsed.workerType !== 'staff' && parsed.workerType !== 'van_driver') return null;
+    if (!parsed.workerId || !parsed.userId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function extractBearerWorker(
+  authHeader: string | string[] | undefined
+): WorkerSessionPayload | null {
+  const header = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  return verifyWorkerToken(token);
+}
+
+export function authenticateWorkerCredentials(
+  userId: unknown,
+  passcode: unknown
+):
+  | {
+      ok: true;
+      token: string;
+      worker: {
+        userId: string;
+        workerType: WorkerKind;
+        workerId: string;
+        displayName: string;
+      };
+    }
+  | { ok: false; status: number; error: string } {
+  if (typeof userId !== 'string' || !userId.trim()) {
+    return { ok: false, status: 400, error: 'ইউজার আইডি দিন।' };
+  }
+  if (typeof passcode !== 'string' || !passcode.trim()) {
+    return { ok: false, status: 400, error: 'পাসওয়ার্ড দিন।' };
+  }
+
+  const cleanId = normalizeWorkerUserId(userId);
+  const input = passcode.trim();
+  const record = workerAccountsStore.get(cleanId);
+
+  if (!record || !record.active) {
+    return { ok: false, status: 401, error: 'ভুল ইউজার আইডি অথবা পাসওয়ার্ড।' };
+  }
+
+  if (!verifyPasscodeHash(input, record.passHash)) {
+    return { ok: false, status: 401, error: 'ভুল ইউজার আইডি অথবা পাসওয়ার্ড।' };
+  }
+
+  const payload: WorkerSessionPayload = {
+    tokenKind: 'worker',
+    userId: record.userId,
+    workerType: record.workerType,
+    workerId: record.workerId,
+    displayName: record.displayName,
+    exp: Date.now() + 24 * 60 * 60 * 1000,
+  };
+
+  return {
+    ok: true,
+    token: signWorkerToken(payload),
+    worker: {
+      userId: payload.userId,
+      workerType: payload.workerType,
+      workerId: payload.workerId,
+      displayName: payload.displayName,
+    },
+  };
+}
+
+export function listWorkerAccounts() {
+  return Array.from(workerAccountsStore.values()).map((a) => ({
+    userId: a.userId,
+    workerType: a.workerType,
+    workerId: a.workerId,
+    displayName: a.displayName,
+    active: a.active,
+    updatedAt: a.updatedAt,
+    updatedBy: a.updatedBy,
+    hasPassword: Boolean(a.passHash),
+  }));
+}
+
+export function upsertWorkerAccount(params: {
+  workerType: WorkerKind;
+  workerId: string;
+  displayName: string;
+  userId: string;
+  password?: string;
+  active?: boolean;
+  updatedBy: string;
+}): { ok: true; accounts: ReturnType<typeof listWorkerAccounts> } | { ok: false; status: number; error: string } {
+  const cleanUserId = normalizeWorkerUserId(params.userId);
+  if (!isValidWorkerUserId(cleanUserId)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'ইউজার আইডি শুধু ইংরেজি অক্ষর, সংখ্যা, ডট (.), আন্ডারস্কোর (_) বা হাইফেন (-) দিয়ে ২ থেকে ৪০ অক্ষরের হতে হবে।',
+    };
+  }
+
+  const conflict = workerAccountsStore.get(cleanUserId);
+  if (conflict && (conflict.workerId !== params.workerId || conflict.workerType !== params.workerType)) {
+    return {
+      ok: false,
+      status: 409,
+      error: `"${cleanUserId}" ইউজার আইডি অন্য একজন স্টাফ/ড্রাইভারের জন্য ব্যবহৃত হচ্ছে।`,
+    };
+  }
+
+  // Find existing record for this worker (in case userId is being renamed)
+  let existingKey: string | null = null;
+  let existingRecord: WorkerAccountRecord | null = null;
+  for (const [key, rec] of workerAccountsStore.entries()) {
+    if (rec.workerId === params.workerId && rec.workerType === params.workerType) {
+      existingKey = key;
+      existingRecord = rec;
+      break;
+    }
+  }
+
+  const cleanPass = typeof params.password === 'string' ? params.password.trim() : '';
+  let nextHash = existingRecord?.passHash ?? null;
+  if (cleanPass) {
+    if (cleanPass.length < 4) {
+      return { ok: false, status: 400, error: 'পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।' };
+    }
+    nextHash = hashPasscode(cleanPass);
+  }
+
+  if (!nextHash) {
+    return { ok: false, status: 400, error: 'নতুন একাউন্টের জন্য কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড দিন।' };
+  }
+
+  if (existingKey && existingKey !== cleanUserId) {
+    workerAccountsStore.delete(existingKey);
+  }
+
+  workerAccountsStore.set(cleanUserId, {
+    userId: cleanUserId,
+    workerType: params.workerType,
+    workerId: params.workerId,
+    displayName: params.displayName.trim() || existingRecord?.displayName || cleanUserId,
+    passHash: nextHash,
+    active: typeof params.active === 'boolean' ? params.active : (existingRecord?.active ?? true),
+    updatedAt: new Date().toISOString(),
+    updatedBy: params.updatedBy,
+  });
+
+  saveWorkerStore(workerAccountsStore);
+  return { ok: true, accounts: listWorkerAccounts() };
 }

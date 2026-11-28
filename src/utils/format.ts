@@ -140,3 +140,70 @@ export function formatBundleLabel(bundles?: number): string {
   return word ? `(${word}) ${bnNum} বান্ডিল` : `${bnNum} বান্ডিল`;
 }
 
+export function generateWalkInCashPhone(): string {
+  const rand = String(Math.floor(10000000 + Math.random() * 89999999));
+  return `010${rand}`;
+}
+
+export function isWalkInCashPhone(raw: string): boolean {
+  const clean = normalizeBdPhone(raw);
+  return /^010\d{8}$/.test(clean);
+}
+
+export function isValidOrderPhone(raw: string): boolean {
+  return isValidBdPhone(raw) || isWalkInCashPhone(raw);
+}
+
+export function getDaysInMonth(yearMonth: string): number {
+  const [yStr, mStr] = yearMonth.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    return 30;
+  }
+  return new Date(year, month, 0).getDate();
+}
+
+export interface ThursdayWeekInfo {
+  weekKey: string; // Thursday closing date YYYY-MM-DD
+  startDateStr: string; // Friday YYYY-MM-DD
+  thuDateStr: string; // Thursday YYYY-MM-DD
+  monthKey: string; // YYYY-MM of Thursday closing
+  weekOfMonth: number;
+  labelBn: string;
+}
+
+export function getThursdayWeekInfo(dateStr: string): ThursdayWeekInfo {
+  const safe = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : new Date().toISOString().slice(0, 10);
+  const d = new Date(`${safe}T12:00:00`);
+  const day = d.getDay(); // 0=Sun,1=Mon,2=Tue,3=Wed,4=Thu,5=Fri,6=Sat
+  // Days until coming Thursday (or 0 if already Thursday):
+  // Fri(5)->+6, Sat(6)->+5, Sun(0)->+4, Mon(1)->+3, Tue(2)->+2, Wed(3)->+1, Thu(4)->0
+  const daysToThu = (4 - day + 7) % 7;
+  const thu = new Date(d);
+  thu.setDate(d.getDate() + daysToThu);
+
+  const fri = new Date(thu);
+  fri.setDate(thu.getDate() - 6);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmtIso = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+
+  const thuDateStr = fmtIso(thu);
+  const startDateStr = fmtIso(fri);
+  const monthKey = thuDateStr.slice(0, 7);
+  const weekOfMonth = Math.ceil(thu.getDate() / 7);
+
+  return {
+    weekKey: thuDateStr,
+    startDateStr,
+    thuDateStr,
+    monthKey,
+    weekOfMonth,
+    labelBn: `সপ্তাহ ${toBnDigits(weekOfMonth)} (বৃহস্পতিবার ${thuDateStr})`,
+  };
+}
+
+export function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}

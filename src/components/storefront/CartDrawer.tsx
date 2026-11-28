@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { ALL_BD_UPAZILAS, BD_UPAZILAS_BY_DISTRICT } from '../../data/bdLocations';
 import { BD_BANKS, BD_DISTRICTS } from '../../data/seedData';
 import type { DeliveryZone, Order, OrderItem, PaymentMethod } from '../../types';
 import { formatBDT, isValidBdPhone, normalizeBdPhone, trackMarketingEvent } from '../../utils/format';
@@ -37,6 +38,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
   const [customerName, setCustomerName] = useState('');
   const [factoryName, setFactoryName] = useState('');
   const [district, setDistrict] = useState('');
+  const [upazila, setUpazila] = useState('');
+  const [locationSearch, setLocationSearch] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [deliveryZone, setDeliveryZone] = useState<DeliveryZone>('transport');
@@ -137,6 +140,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
       setCustomerName(cust.name);
       if (cust.factoryName) setFactoryName(cust.factoryName);
       if (cust.district) setDistrict(cust.district);
+      if (cust.upazila) setUpazila(cust.upazila);
       setCustomerAddress(cust.address);
       setDeliveryZone(cust.defaultZone);
       setAccountStatus(
@@ -189,6 +193,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
       customerName: customerName.trim(),
       factoryName: factoryName.trim(),
       district: district.trim(),
+      upazila: upazila.trim() || undefined,
       customerPhone: normalizedPhone,
       customerAddress: customerAddress.trim(),
       deliveryZone,
@@ -494,26 +499,84 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ open, onClose, onTrackOr
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
-                  required
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
-                >
-                  <option value="">জেলা নির্বাচন করুন *</option>
-                  {BD_DISTRICTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
+              <div className="space-y-2 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                <input
+                  type="text"
+                  placeholder="জেলা বা উপজেলা/থানা খুঁজুন (যেমন: সাভার, বগুড়া, মতলব, কেরানীগঞ্জ...)"
+                  value={locationSearch}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setLocationSearch(q);
+                    const ql = q.trim().toLowerCase();
+                    if (!ql) return;
+                    const matchUpz = ALL_BD_UPAZILAS.find((u) =>
+                      u.upazila.toLowerCase().includes(ql)
+                    );
+                    if (matchUpz) {
+                      setDistrict(matchUpz.district);
+                      setUpazila(matchUpz.upazila);
+                    } else {
+                      const matchDist = BD_DISTRICTS.find((d) =>
+                        d.toLowerCase().includes(ql)
+                      );
+                      if (matchDist) {
+                        setDistrict(matchDist);
+                        setUpazila('');
+                      }
+                    }
+                  }}
+                  className="w-full h-9 px-3 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-900"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    required
+                    value={district}
+                    onChange={(e) => {
+                      setDistrict(e.target.value);
+                      setUpazila('');
+                    }}
+                    className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
+                  >
+                    <option value="">জেলা নির্বাচন করুন (৬৪ জেলা) *</option>
+                    {BD_DISTRICTS.filter(
+                      (d) =>
+                        !locationSearch.trim() ||
+                        d.toLowerCase().includes(locationSearch.trim().toLowerCase()) ||
+                        (BD_UPAZILAS_BY_DISTRICT[d] ?? []).some((u) =>
+                          u.toLowerCase().includes(locationSearch.trim().toLowerCase())
+                        )
+                    ).map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={upazila}
+                    onChange={(e) => setUpazila(e.target.value)}
+                    className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
+                  >
+                    <option value="">উপজেলা / থানা নির্বাচন করুন</option>
+                    {(district
+                      ? BD_UPAZILAS_BY_DISTRICT[district] ?? []
+                      : ALL_BD_UPAZILAS.filter(
+                          (u) =>
+                            !locationSearch.trim() ||
+                            u.upazila.toLowerCase().includes(locationSearch.trim().toLowerCase())
+                        ).map((u) => u.upazila)
+                    ).map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <input
                   type="text"
                   placeholder="পছন্দের ট্রান্সপোর্ট / কুরিয়ার"
                   value={transportName}
                   onChange={(e) => setTransportName(e.target.value)}
-                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900"
+                  className="w-full h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-900"
                 />
               </div>
 

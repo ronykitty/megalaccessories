@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS, DIE_TYPES, MACHINE_LIST } from '../../data/seedData';
-import type { MakingOrder, PaymentMethod } from '../../types';
+import type { MakingOrder, PaymentMethod, ProductionShift } from '../../types';
 import { formatBDT, normalizeBdPhone, toEnDigits } from '../../utils/format';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Bank', 'bKash', 'Nagad', 'Rocket'];
@@ -45,7 +45,12 @@ export const ProductionMakingTab: React.FC = () => {
   // 1. Daily Production State
   const [prodDate, setProdDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [machineName, setMachineName] = useState<string>(MACHINE_LIST[0]);
-  const [shift, setShift] = useState<'day' | 'night'>('day');
+  const [shift, setShift] = useState<ProductionShift>('day');
+  const [customShiftLabel, setCustomShiftLabel] = useState('');
+  const [overtimeMode, setOvertimeMode] = useState<'none' | 'standard' | 'custom'>('none');
+  const [overtimeAmountInput, setOvertimeAmountInput] = useState('');
+  const [overtimeNote, setOvertimeNote] = useState('');
+  const [addOvertimeToOperators, setAddOvertimeToOperators] = useState(true);
   const [diePreset, setDiePreset] = useState<string>(DIE_TYPES[0]);
   const [customDie, setCustomDie] = useState('');
   const [operator1, setOperator1] = useState(staffMembers[0]?.name ?? '');
@@ -97,6 +102,14 @@ export const ProductionMakingTab: React.FC = () => {
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
+  const formatShiftLabel = (s: ProductionShift, custom?: string) => {
+    if (s === 'day') return 'দিন শিফট';
+    if (s === 'night') return 'রাত শিফট';
+    if (s === 'both') return 'দিন + রাত (২ শিফট)';
+    if (s === 'sick_leave') return 'অসুস্থ / ছুটি';
+    return custom?.trim() || 'কাস্টম শিফট';
+  };
+
   const machineSummaries = useMemo(() => {
     return MACHINE_LIST.map((mName) => {
       const mLogs = productionLogs.filter((l) => l.machineName === mName);
@@ -108,7 +121,7 @@ export const ProductionMakingTab: React.FC = () => {
       return {
         machineName: mName,
         runningDie: latest?.dieName || 'কোনো ডাইশ চলমান নেই',
-        lastShift: latest ? (latest.shift === 'day' ? 'দিন শিফট' : 'রাত শিফট') : '—',
+        lastShift: latest ? formatShiftLabel(latest.shift, latest.customShiftLabel) : '—',
         todayGood,
         todayBad,
         todayNet,
@@ -129,12 +142,20 @@ export const ProductionMakingTab: React.FC = () => {
   const handleProductionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const dieName = diePreset === '__custom__' ? customDie.trim() : diePreset;
-    if (!dieName || goodNum <= 0) return;
+    if (!dieName) return;
+    if (shift !== 'sick_leave' && goodNum <= 0) return;
+
+    const customOtAmt =
+      overtimeMode === 'custom' ? Math.max(0, Number(toEnDigits(overtimeAmountInput)) || 0) : undefined;
 
     addProductionEntry({
       date: prodDate,
       machineName,
       shift,
+      customShiftLabel: shift === 'custom' ? customShiftLabel.trim() : undefined,
+      overtimeMode,
+      overtimeAmount: customOtAmt,
+      overtimeNote: overtimeMode !== 'none' ? overtimeNote.trim() || undefined : undefined,
       dieName,
       operator1: operator1.trim() || 'অপারেটর ১',
       operator2: operator2.trim() || 'অপারেটর ২',
@@ -142,10 +163,15 @@ export const ProductionMakingTab: React.FC = () => {
       badQty: badNum,
       linkedProductId: linkedProductId || undefined,
       syncToStock,
+      addOvertimeToOperators: overtimeMode !== 'none' && addOvertimeToOperators,
       note: prodNote.trim(),
     });
     setGoodQtyInput('');
     setBadQtyInput('0');
+    setCustomShiftLabel('');
+    setOvertimeMode('none');
+    setOvertimeAmountInput('');
+    setOvertimeNote('');
     setProdNote('');
     showSuccess(
       `${machineName}-এর উৎপাদন হিসাব (${netGoodPreview} পিস নিট ভালো মাল) সংরক্ষণ করা হয়েছে।`
@@ -375,14 +401,26 @@ export const ProductionMakingTab: React.FC = () => {
                     <span className="text-[10px] text-slate-500 block">শিফট</span>
                     <select
                       value={shift}
-                      onChange={(e) => setShift(e.target.value as 'day' | 'night')}
+                      onChange={(e) => setShift(e.target.value as ProductionShift)}
                       className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
                     >
                       <option value="day">দিন শিফট (Day)</option>
                       <option value="night">রাত শিফট (Night)</option>
+                      <option value="both">দিন + রাত উভয় শিফট</option>
+                      <option value="sick_leave">অসুস্থ / ছুটি (মেশিন বন্ধ/ছুটি)</option>
+                      <option value="custom">+ কাস্টম শিফট</option>
                     </select>
                   </div>
                 </div>
+                {shift === 'custom' && (
+                  <input
+                    required
+                    placeholder="কাস্টম শিফটের নাম লিখুন (যেমন: অর্ধেক রাত শিফট)"
+                    value={customShiftLabel}
+                    onChange={(e) => setCustomShiftLabel(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg"
+                  />
+                )}
 
                 <div>
                   <span className="text-[10px] text-slate-500 block">মেশিন নির্বাচন</span>
@@ -457,8 +495,8 @@ export const ProductionMakingTab: React.FC = () => {
                     <span className="text-[10px] text-slate-500 block">ভালো মাল (পিস)</span>
                     <input
                       type="number"
-                      min={1}
-                      required
+                      min={shift === 'sick_leave' ? 0 : 1}
+                      required={shift !== 'sick_leave'}
                       placeholder="0"
                       value={goodQtyInput}
                       onChange={(e) => setGoodQtyInput(e.target.value)}
@@ -482,6 +520,53 @@ export const ProductionMakingTab: React.FC = () => {
                       {netGoodPreview} পিস
                     </div>
                   </div>
+                </div>
+
+                {/* Machine Overtime Section */}
+                <div className="p-2.5 bg-blue-50/60 border border-blue-200 rounded-lg space-y-2">
+                  <span className="text-[11px] font-bold text-blue-950 block">
+                    ওভারটাইম হিসাব (অপারেটরদের বেতনে অটো যুক্ত হবে)
+                  </span>
+                  <select
+                    value={overtimeMode}
+                    onChange={(e) =>
+                      setOvertimeMode(e.target.value as 'none' | 'standard' | 'custom')
+                    }
+                    className="w-full h-8 px-2 border border-slate-300 rounded bg-white font-medium"
+                  >
+                    <option value="none">কোনো ওভারটাইম নেই</option>
+                    <option value="standard">স্ট্যান্ডার্ড ২ হাজিরা ওভারটাইম (২× দৈনিক বেতন)</option>
+                    <option value="custom">কাস্টম ওভারটাইম (নির্দিষ্ট টাকা)</option>
+                  </select>
+                  {overtimeMode !== 'none' && (
+                    <div className="space-y-1.5">
+                      {overtimeMode === 'custom' && (
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          placeholder="জনপ্রতি কাস্টম ওভারটাইম (৳)"
+                          value={overtimeAmountInput}
+                          onChange={(e) => setOvertimeAmountInput(e.target.value)}
+                          className="w-full h-8 px-2.5 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      )}
+                      <input
+                        placeholder="ওভারটাইম নোট (যেমন: ৪ ঘন্টা অতিরিক্ত)"
+                        value={overtimeNote}
+                        onChange={(e) => setOvertimeNote(e.target.value)}
+                        className="w-full h-8 px-2.5 border border-slate-300 rounded bg-white"
+                      />
+                      <label className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={addOvertimeToOperators}
+                          onChange={(e) => setAddOvertimeToOperators(e.target.checked)}
+                        />
+                        <span>অপারেটর ১ ও ২-এর স্টাফ খাতায় ওভারটাইম টাকা যোগ করুন</span>
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
@@ -545,9 +630,18 @@ export const ProductionMakingTab: React.FC = () => {
                           <span className="font-semibold text-slate-900 block">
                             {log.machineName}
                           </span>
-                          <span className="text-[11px] font-mono text-slate-500">
-                            {log.date} · {log.shift === 'day' ? 'দিন শিফট' : 'রাত শিফট'}
+                          <span className="text-[11px] font-mono text-slate-500 block">
+                            {log.date} · {formatShiftLabel(log.shift, log.customShiftLabel)}
                           </span>
+                          {log.overtimeMode && log.overtimeMode !== 'none' && (
+                            <span className="text-[10px] text-blue-800 font-semibold block">
+                              OT:{' '}
+                              {log.overtimeMode === 'standard'
+                                ? '২ হাজিরা'
+                                : `কাস্টম ৳${log.overtimeAmount || 0}`}
+                              {log.overtimeNote ? ` (${log.overtimeNote})` : ''}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
                           <span className="font-medium text-blue-900 block">{log.dieName}</span>

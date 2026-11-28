@@ -29,6 +29,7 @@ import type {
   BankLoan,
   Coupon,
   Customer,
+  DailyCashInEntry,
   DeletedEntityType,
   DeletedRecord,
   DeliveryZone,
@@ -57,6 +58,7 @@ import type {
   VanDeliveryLog,
   VanDriver,
 } from '../types';
+import { getDaysInMonth } from '../utils/format';
 
 export interface CartLine {
   productId: string;
@@ -92,6 +94,7 @@ export interface PersistedState {
   productionLogs: ProductionEntry[];
   returnDamages: ReturnDamageEntry[];
   makingOrders: MakingOrder[];
+  dailyCashIns: DailyCashInEntry[];
   deletedItems: DeletedRecord[];
   settings: StoreSettings;
 }
@@ -153,6 +156,7 @@ function loadInitialState(): PersistedState {
         productionLogs: parsed.productionLogs ?? INITIAL_PRODUCTION_LOGS,
         returnDamages: parsed.returnDamages ?? INITIAL_RETURN_DAMAGES,
         makingOrders: parsed.makingOrders ?? INITIAL_MAKING_ORDERS,
+        dailyCashIns: parsed.dailyCashIns ?? [],
         deletedItems: parsed.deletedItems ?? [],
         settings: mergedSettings,
       };
@@ -181,6 +185,7 @@ function loadInitialState(): PersistedState {
     productionLogs: INITIAL_PRODUCTION_LOGS,
     returnDamages: INITIAL_RETURN_DAMAGES,
     makingOrders: INITIAL_MAKING_ORDERS,
+    dailyCashIns: [],
     deletedItems: [],
     settings: DEFAULT_SETTINGS,
   };
@@ -190,6 +195,7 @@ export interface PlaceOrderInput {
   customerName: string;
   factoryName?: string;
   district?: string;
+  upazila?: string;
   customerPhone: string;
   customerAddress: string;
   deliveryZone: DeliveryZone;
@@ -252,6 +258,7 @@ interface StoreContextValue extends PersistedState {
     note: string;
   }) => void;
   generateDailyTiffinForAll: (date: string) => number;
+  generateMonthlyTiffinForAll: (yearMonth: string) => number;
 
   // Baki Khata
   addBakiEntry: (input: {
@@ -297,7 +304,12 @@ interface StoreContextValue extends PersistedState {
 
   // Load/Unload, Production, Return/Damage & Making Orders
   addLoadUnloadEntry: (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
-  addProductionEntry: (input: Omit<ProductionEntry, 'id' | 'recordedBy' | 'createdAt' | 'netGoodQty'> & { syncToStock?: boolean }) => void;
+  addProductionEntry: (
+    input: Omit<ProductionEntry, 'id' | 'recordedBy' | 'createdAt' | 'netGoodQty'> & {
+      syncToStock?: boolean;
+      addOvertimeToOperators?: boolean;
+    }
+  ) => void;
   addReturnDamageEntry: (input: Omit<ReturnDamageEntry, 'id' | 'recordedBy' | 'createdAt'>) => { ok: boolean; error?: string };
   addMakingOrder: (input: {
     companyName: string;
@@ -339,6 +351,7 @@ interface StoreContextValue extends PersistedState {
     bankName?: string
   ) => void;
   addExpense: (expense: Omit<Expense, 'id' | 'recordedBy'>) => void;
+  addDailyCashIn: (entry: Omit<DailyCashInEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
   addCoupon: (coupon: Omit<Coupon, 'id'>) => void;
   toggleCoupon: (id: string) => void;
   addReview: (review: Omit<ProductReview, 'id' | 'createdAt'>) => void;
@@ -541,6 +554,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       for (const item of input.items) {
+        if (item.productId.startsWith('custom-')) continue;
         const prod = state.products.find((p) => p.id === item.productId);
         if (!prod) {
           return { ok: false, error: `${item.name} পাওয়া যায়নি।` };
@@ -580,6 +594,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customerName: input.customerName.trim(),
         factoryName: input.factoryName?.trim() || undefined,
         district: input.district?.trim() || undefined,
+        upazila: input.upazila?.trim() || undefined,
         customerPhone: input.customerPhone.trim(),
         customerAddress: input.customerAddress.trim(),
         deliveryZone: input.deliveryZone,
@@ -633,18 +648,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return orderedQty > 0 ? { ...p, stockQty: Math.max(0, p.stockQty - orderedQty) } : p;
         });
 
-        const newMovements: StockMovement[] = input.items.map((item, idx) => ({
-          id: `mov-${Date.now()}-${idx}`,
-          productId: item.productId,
-          productName: item.name,
-          sku: item.sku,
-          type: 'sale',
-          qtyDelta: -item.qty,
-          unitCost: item.unitCost,
-          note: `অর্ডার ${orderCode} (${input.platform})`,
-          performedBy: input.createdBy,
-          createdAt: nowIso,
-        }));
+        const nextMovements: StockMovement[] = input.items
+          .filter((item) => !item.productId.startsWith('custom-'))
+          .map((item, idx) => ({
+            id: `mov-${Date.now()}-${idx}`,
+            productId: item.productId,
+            productName: item.name,
+            sku: item.sku,
+            type: 'sale',
+            qtyDelta: -item.qty,
+            unitCost: item.unitCost,
+            note: `অর্ডার ${orderCode} (${input.platform})`,
+            performedBy: input.createdBy,
+            createdAt: nowIso,
+          }));
 
         const cleanPhone = input.customerPhone.replace(/\s+/g, '');
         const existingCust = prev.customers.find(
@@ -660,6 +677,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   name: input.customerName.trim(),
                   factoryName: input.factoryName?.trim() || c.factoryName,
                   district: input.district?.trim() || c.district,
+                  upazila: input.upazila?.trim() || c.upazila,
                   address: input.customerAddress.trim(),
                   defaultZone: input.deliveryZone,
                   totalOrders: c.totalOrders + 1,
@@ -676,6 +694,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               name: input.customerName.trim(),
               factoryName: input.factoryName?.trim() || undefined,
               district: input.district?.trim() || undefined,
+              upazila: input.upazila?.trim() || undefined,
               phone: input.customerPhone.trim(),
               address: input.customerAddress.trim(),
               defaultZone: input.deliveryZone,
@@ -720,7 +739,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...prev,
           products: nextProducts,
           orders: [newOrder, ...prev.orders],
-          movements: [...newMovements, ...prev.movements],
+          movements: [...nextMovements, ...prev.movements],
           customers: nextCustomers,
           bakiTransactions: nextBaki,
           auditLogs: appendAudit(
@@ -764,18 +783,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               .reduce((s, i) => s + i.qty, 0);
             return qty > 0 ? { ...p, stockQty: p.stockQty + qty } : p;
           });
-          const restockMovements: StockMovement[] = target.items.map((item, idx) => ({
-            id: `mov-ret-${Date.now()}-${idx}`,
-            productId: item.productId,
-            productName: item.name,
-            sku: item.sku,
-            type: 'return',
-            qtyDelta: item.qty,
-            unitCost: item.unitCost,
-            note: `অর্ডার ${target.orderCode} (${status}) স্টক ফেরত`,
-            performedBy: authUser?.name ?? 'System',
-            createdAt: nowIso,
-          }));
+          const restockMovements: StockMovement[] = target.items
+            .filter((item) => !item.productId.startsWith('custom-'))
+            .map((item, idx) => ({
+              id: `mov-ret-${Date.now()}-${idx}`,
+              productId: item.productId,
+              productName: item.name,
+              sku: item.sku,
+              type: 'return',
+              qtyDelta: item.qty,
+              unitCost: item.unitCost,
+              note: `অর্ডার ${target.orderCode} (${status}) স্টক ফেরত`,
+              performedBy: authUser?.name ?? 'System',
+              createdAt: nowIso,
+            }));
           nextMovements = [...restockMovements, ...prev.movements];
           // Reverse customer's spent & Baki balance for cancelled/returned order
           nextCustomers = prev.customers.map((c) =>
@@ -1115,10 +1136,65 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           auditLogs: appendAudit(
             prev.auditLogs,
             'দৈনিক নাস্তা ভাতা অটো-জেনারেট',
-            `${date} তারিখে ${newEntries.length} জন স্টাফের নাস্তা (৳১০) যোগ হয়েছে`
+            `${date} তারিখে ${newEntries.length} জন স্টাফের নাস্তা যোগ হয়েছে`
           ),
         };
       });
+      return addedCount;
+    },
+    [authUser]
+  );
+
+  const generateMonthlyTiffinForAll = useCallback(
+    (yearMonth: string): number => {
+      const days = getDaysInMonth(yearMonth);
+      let addedCount = 0;
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+
+      setState((prev) => {
+        const existingKeys = new Set(
+          prev.staffLedger
+            .filter((l) => l.type === 'tiffin' && l.date.startsWith(yearMonth))
+            .map((l) => `${l.staffId}::${l.date}`)
+        );
+        const newEntries: StaffLedgerEntry[] = [];
+        const activeStaff = prev.staffMembers.filter((s) => s.active);
+
+        for (let d = 1; d <= days; d++) {
+          const dateStr = `${yearMonth}-${String(d).padStart(2, '0')}`;
+          for (const s of activeStaff) {
+            const key = `${s.id}::${dateStr}`;
+            if (!existingKeys.has(key)) {
+              existingKeys.add(key);
+              addedCount++;
+              newEntries.push({
+                id: `sl-tif-${dateStr}-${s.id}`,
+                staffId: s.id,
+                staffName: s.name,
+                type: 'tiffin',
+                units: 1,
+                amount: s.dailyTiffinRate || 10,
+                date: dateStr,
+                note: `মাসিক নাস্তা (${days} দিনের স্লট · ${dateStr})`,
+                recordedBy: actor,
+                createdAt: nowIso,
+              });
+            }
+          }
+        }
+        if (!newEntries.length) return prev;
+        return {
+          ...prev,
+          staffLedger: [...newEntries, ...prev.staffLedger],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'পুরো মাসের নাস্তা ভাতা অটো-জেনারেট',
+            `${yearMonth} (${days} দিন) · ${activeStaff.length} জন সক্রিয় স্টাফের ${newEntries.length} দিন নাস্তা যোগ হয়েছে`
+          ),
+        };
+      });
+
       return addedCount;
     },
     [authUser]
@@ -1394,12 +1470,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (
       input: Omit<ProductionEntry, 'id' | 'recordedBy' | 'createdAt' | 'netGoodQty'> & {
         syncToStock?: boolean;
+        addOvertimeToOperators?: boolean;
       }
     ) => {
       const nowIso = new Date().toISOString();
       const actor = authUser?.name ?? 'Manager';
       const netGoodQty = Math.max(0, input.goodQty - input.badQty);
-      const { syncToStock, ...rest } = input;
+      const { syncToStock, addOvertimeToOperators, ...rest } = input;
+      const shiftLabel =
+        input.shift === 'day'
+          ? 'দিন'
+          : input.shift === 'night'
+            ? 'রাত'
+            : input.shift === 'both'
+              ? 'দিন + রাত'
+              : input.shift === 'sick_leave'
+                ? 'অসুস্থ / ছুটি'
+                : input.customShiftLabel?.trim() || 'কাস্টম শিফট';
+
       const entry: ProductionEntry = {
         ...rest,
         netGoodQty,
@@ -1411,6 +1499,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setState((prev) => {
         let nextProducts = prev.products;
         let nextMovements = prev.movements;
+        let nextStaffLedger = prev.staffLedger;
+
         if (syncToStock && input.linkedProductId && netGoodQty > 0) {
           const prod = prev.products.find((p) => p.id === input.linkedProductId);
           if (prod) {
@@ -1426,7 +1516,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 type: 'in',
                 qtyDelta: netGoodQty,
                 unitCost: prod.purchaseCost,
-                note: `প্রোডাকশন (${input.machineName} · ${input.shift === 'day' ? 'দিন' : 'রাত'})`,
+                note: `প্রোডাকশন (${input.machineName} · ${shiftLabel})`,
                 performedBy: actor,
                 createdAt: nowIso,
               },
@@ -1434,15 +1524,54 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ];
           }
         }
+
+        if (
+          addOvertimeToOperators &&
+          input.overtimeMode &&
+          input.overtimeMode !== 'none'
+        ) {
+          const opNames = [input.operator1, input.operator2]
+            .map((n) => (n ?? '').trim().toLowerCase())
+            .filter(Boolean);
+          const matchedStaff = prev.staffMembers.filter((s) =>
+            opNames.some((n) => s.name.trim().toLowerCase() === n)
+          );
+          const otLedgers: StaffLedgerEntry[] = [];
+          matchedStaff.forEach((st) => {
+            const amount =
+              input.overtimeMode === 'standard'
+                ? Math.round((st.basicSalary / 30) * 2)
+                : Math.max(0, Math.round(input.overtimeAmount || 0));
+            if (amount > 0) {
+              otLedgers.push({
+                id: `sl-ot-prd-${Date.now()}-${st.id}`,
+                staffId: st.id,
+                staffName: st.name,
+                type: input.overtimeMode === 'standard' ? 'overtime' : 'extra_ot',
+                units: input.overtimeMode === 'standard' ? 1 : 0,
+                amount,
+                date: input.date,
+                note: `মেশিন ওভারটাইম (${input.machineName} · ${shiftLabel})${input.overtimeNote ? ` · ${input.overtimeNote}` : ''}`,
+                recordedBy: actor,
+                createdAt: nowIso,
+              });
+            }
+          });
+          if (otLedgers.length > 0) {
+            nextStaffLedger = [...otLedgers, ...prev.staffLedger];
+          }
+        }
+
         return {
           ...prev,
           products: nextProducts,
           movements: nextMovements,
+          staffLedger: nextStaffLedger,
           productionLogs: [entry, ...prev.productionLogs],
           auditLogs: appendAudit(
             prev.auditLogs,
             'দৈনিক প্রোডাকশন এন্ট্রি',
-            `${input.machineName} (${input.shift === 'day' ? 'দিন' : 'রাত'}) · ${input.dieName}: ভালো ${input.goodQty}, কাটা ${input.badQty}, নিট ${netGoodQty}`
+            `${input.machineName} (${shiftLabel}) · ${input.dieName}: ভালো ${input.goodQty}, কাটা ${input.badQty}, নিট ${netGoodQty}`
           ),
         };
       });
@@ -1811,6 +1940,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 : c
             );
           }
+        } else if (entityType === 'daily_cash_in') {
+          const item = prev.dailyCashIns.find((d) => d.id === id);
+          if (item) {
+            label = `কালেকশন: ${item.partyName}`;
+            summary = `${item.type === 'owner_deposit' ? 'মালিক/রনি জমা' : 'হাওলাদ/ক্যাশ-ইন'} · ৳${item.amount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.dailyCashIns = prev.dailyCashIns.filter((d) => d.id !== id);
+          }
         }
 
         if (!snapshotData) return prev;
@@ -1919,6 +2056,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 ? { ...c, bakiBalance: Math.max(0, c.bakiBalance + deltaBaki) }
                 : c
             );
+          }
+        } else if (target.entityType === 'daily_cash_in') {
+          const obj = data as unknown as DailyCashInEntry;
+          if (!prev.dailyCashIns.some((d) => d.id === obj.id)) {
+            patch.dailyCashIns = [obj, ...prev.dailyCashIns];
           }
         }
 
@@ -2070,6 +2212,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
+  const addDailyCashIn = useCallback(
+    (entry: Omit<DailyCashInEntry, 'id' | 'recordedBy' | 'createdAt'>) => {
+      const created: DailyCashInEntry = {
+        ...entry,
+        id: `dcin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        recordedBy: authUser?.name ?? 'Manager',
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        dailyCashIns: [created, ...prev.dailyCashIns],
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          entry.type === 'owner_deposit' ? 'মালিক/রনি ক্যাশ জমা' : 'হাওলাদ / নগদ ক্যাশ ইন',
+          `${created.partyName}: ৳${created.amount} (${created.paymentMethod})`
+        ),
+      }));
+    },
+    [authUser]
+  );
+
   const addCoupon = useCallback(
     (coupon: Omit<Coupon, 'id'>) => {
       setState((prev) => ({
@@ -2143,6 +2306,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       productionLogs: json.productionLogs ?? prev.productionLogs,
       returnDamages: json.returnDamages ?? prev.returnDamages,
       makingOrders: json.makingOrders ?? prev.makingOrders,
+      dailyCashIns: json.dailyCashIns ?? prev.dailyCashIns,
       deletedItems: json.deletedItems ?? prev.deletedItems,
       settings: { ...DEFAULT_SETTINGS, ...(json.settings ?? {}) },
     }));
@@ -2165,6 +2329,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       productionLogs: [],
       returnDamages: [],
       makingOrders: [],
+      dailyCashIns: [],
       deletedItems: [],
       reviews: [],
       auditLogs: [
@@ -2202,6 +2367,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       productionLogs: INITIAL_PRODUCTION_LOGS,
       returnDamages: INITIAL_RETURN_DAMAGES,
       makingOrders: INITIAL_MAKING_ORDERS,
+      dailyCashIns: [],
       deletedItems: [],
       settings: DEFAULT_SETTINGS,
     });
@@ -2323,6 +2489,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateStaffMember,
         recordStaffLedgerEntry,
         generateDailyTiffinForAll,
+        generateMonthlyTiffinForAll,
         addBakiEntry,
         recordBakiPayment,
         addRawMaterialPurchase,
@@ -2342,6 +2509,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addSupplier,
         recordSupplierPayment,
         addExpense,
+        addDailyCashIn,
         addCoupon,
         toggleCoupon,
         addReview,

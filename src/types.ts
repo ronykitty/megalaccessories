@@ -95,6 +95,7 @@ export interface Order {
   customerName: string;
   factoryName?: string;
   district?: string;
+  upazila?: string;
   customerPhone: string;
   customerAddress: string;
   deliveryZone: DeliveryZone;
@@ -120,7 +121,7 @@ export interface Order {
   updatedAt: string;
 }
 
-// Staff & Payroll (15+ Staff, Daily 10 BDT Tiffin, 2x Overtime, Extra OT, Load/Unload, Advances)
+// Staff & Payroll (15+ Staff, Daily 10 BDT Tiffin, 2x Overtime, Extra OT, Bonus, Load/Unload, Advances)
 export interface StaffMember {
   id: string;
   name: string;
@@ -138,6 +139,7 @@ export type StaffLedgerType =
   | 'tiffin'
   | 'overtime'
   | 'extra_ot'
+  | 'bonus'
   | 'load_unload'
   | 'advance'
   | 'salary_paid';
@@ -256,12 +258,18 @@ export interface LoadUnloadEntry {
   createdAt: string;
 }
 
-// Daily Machine Production (70oz, 40oz, 25oz machines, Day/Night Shift, Good vs Bad/Cut)
+// Daily Machine Production (70oz, 40oz, 25oz machines, Shifts & Overtime, Good vs Bad/Cut)
+export type ProductionShift = 'day' | 'night' | 'both' | 'sick_leave' | 'custom';
+
 export interface ProductionEntry {
   id: string;
   date: string;
   machineName: string;
-  shift: 'day' | 'night';
+  shift: ProductionShift;
+  customShiftLabel?: string;
+  overtimeMode?: 'none' | 'standard' | 'custom';
+  overtimeAmount?: number;
+  overtimeNote?: string;
   dieName: string;
   operator1: string;
   operator2: string;
@@ -270,6 +278,20 @@ export interface ProductionEntry {
   netGoodQty: number;
   linkedProductId?: string;
   syncedToStock?: boolean;
+  note: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+// Daily Khata Cash-In / Owner Deposit / Haolat In
+export interface DailyCashInEntry {
+  id: string;
+  type: 'owner_deposit' | 'haolat_in' | 'other_in';
+  partyName: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  bankName?: string;
+  date: string;
   note: string;
   recordedBy: string;
   createdAt: string;
@@ -374,11 +396,15 @@ export type ExpenseCategory =
   | 'লোড-আনলোড মজুরি'
   | 'চা-নাস্তা আপ্যায়ন'
   | 'বিদ্যুৎ বিল'
+  | 'ওয়াশা পানি ও গ্যাস বিল'
   | 'ঘর ভাড়া'
   | 'ব্যাংক লোন কিস্তি'
   | 'সাপ্লায়ার বকেয়া পরিশোধ'
   | 'বসের খরচ'
   | 'পরিবহন ও লেবার'
+  | 'ফ্যাক্টরি খুচরা ও মেশিন খরচ'
+  | 'হাওলাদ ও দেনা পরিশোধ'
+  | 'লাইসেন্স ও বাৎসরিক কর'
   | 'অন্যান্য';
 
 export interface Expense {
@@ -402,6 +428,7 @@ export interface Customer {
   name: string;
   factoryName?: string;
   district?: string;
+  upazila?: string;
   phone: string;
   pin?: string;
   address: string;
@@ -440,7 +467,8 @@ export type DeletedEntityType =
   | 'return_damage'
   | 'making_order'
   | 'product'
-  | 'baki_txn';
+  | 'baki_txn'
+  | 'daily_cash_in';
 
 export interface DeletedRecord {
   id: string;

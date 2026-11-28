@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   LogOut,
   Menu,
+  NotebookPen,
   Settings,
   ShoppingCart,
   Store,
@@ -22,6 +23,7 @@ import { LOGO_HORIZONTAL } from '../../data/seedData';
 import type { UserPermissions, UserRole } from '../../types';
 import { AccountingCrmTab } from './AccountingCrmTab';
 import { BakiKhataTab } from './BakiKhataTab';
+import { DailyKhataTab } from './DailyKhataTab';
 import { ErpOverviewTab } from './ErpOverviewTab';
 import { FactoryExpensesTab } from './FactoryExpensesTab';
 import { InventoryTab } from './InventoryTab';
@@ -37,6 +39,7 @@ interface ErpAdminPortalProps {
 type ErpTab =
   | 'overview'
   | 'pos'
+  | 'daily_khata'
   | 'production'
   | 'inventory'
   | 'baki'
@@ -211,6 +214,7 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
   }> = [
     { id: 'overview', label: 'ড্যাশবোর্ড', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'pos', label: 'অর্ডার ও ডেলিভারি চালান', icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'daily_khata', label: 'প্রতিদিন খাতা (আয়-ব্যয়)', icon: <NotebookPen className="w-4 h-4" /> },
     { id: 'production', label: 'প্রোডাকশন, মেকিং ও রিটার্ন', icon: <Cog className="w-4 h-4" /> },
     { id: 'inventory', label: 'ইনভেন্টরি ও স্টক', icon: <Boxes className="w-4 h-4" /> },
     { id: 'baki', label: 'বাকি খাতা', icon: <BookOpen className="w-4 h-4" /> },
@@ -285,6 +289,13 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
                   : 'স্টাফ (অর্ডার ও স্টক)'}
             </span>
           </div>
+          <a
+            href="/staff"
+            className="w-full h-9 px-3 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5"
+          >
+            <Users className="w-3.5 h-3.5" />
+            স্টাফ ও ড্রাইভার পোর্টাল (/staff)
+          </a>
           <button
             type="button"
             onClick={onNavigateStorefront}
@@ -327,8 +338,15 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveTab('production')}
+              onClick={() => setActiveTab('daily_khata')}
               className="hidden md:inline-flex h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg items-center whitespace-nowrap"
+            >
+              + প্রতিদিন খাতা
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('production')}
+              className="hidden lg:inline-flex h-9 px-3 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg items-center whitespace-nowrap"
             >
               + দৈনিক প্রোডাকশন
             </button>
@@ -368,7 +386,13 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
                 <span>{item.label}</span>
               </button>
             ))}
-            <div className="pt-2 border-t border-slate-100 flex gap-2">
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2">
+              <a
+                href="/staff"
+                className="flex-1 h-9 border border-blue-200 bg-blue-50 text-blue-900 rounded-lg text-xs font-medium flex items-center justify-center"
+              >
+                স্টাফ পোর্টাল
+              </a>
               <button
                 type="button"
                 onClick={onNavigateStorefront}
@@ -395,6 +419,7 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
             />
           )}
           {activeTab === 'pos' && <PosOrdersTab />}
+          {activeTab === 'daily_khata' && <DailyKhataTab />}
           {activeTab === 'production' && <ProductionMakingTab />}
           {activeTab === 'inventory' && <InventoryTab role={authUser.role} />}
           {activeTab === 'baki' && <BakiKhataTab />}

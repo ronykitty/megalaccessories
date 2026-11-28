@@ -48,6 +48,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     loadUnloadLogs,
     productionLogs,
     makingOrders,
+    dailyCashIns,
     bankLoans,
     customers,
     settings,
@@ -102,6 +103,11 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       });
     });
 
+    dailyCashIns.forEach((d) => {
+      if (isBankChannel(d.paymentMethod)) bankIn += d.amount;
+      else cashIn += d.amount;
+    });
+
     let cashOut = 0;
     let bankOut = 0;
 
@@ -137,6 +143,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     return { cashBalance, bankBalance, totalCompanyBalance, cashIn, bankIn, cashOut, bankOut };
   }, [
     bakiTransactions,
+    dailyCashIns,
     expenses,
     loadUnloadLogs,
     makingOrders,
@@ -173,7 +180,14 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         })
         .reduce((s, p) => s + p.amount, 0);
 
-      const totalIncome = salesPaid + bakiCollected + makingCollected;
+      const dailyCashInCollected = dailyCashIns
+        .filter((d) => {
+          const t = new Date(`${d.date}T12:00:00`).getTime();
+          return t >= startMs && t <= endMs;
+        })
+        .reduce((s, d) => s + d.amount, 0);
+
+      const totalIncome = salesPaid + bakiCollected + makingCollected + dailyCashInCollected;
 
       const rawMaterialPaid = rawMaterials
         .filter((r) => {
@@ -223,7 +237,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         orderCount: validOrders.length,
       };
     };
-  }, [bakiTransactions, expenses, loadUnloadLogs, makingOrders, orders, rawMaterials, staffLedger, vanLogs]);
+  }, [bakiTransactions, dailyCashIns, expenses, loadUnloadLogs, makingOrders, orders, rawMaterials, staffLedger, vanLogs]);
 
   // Explicit Daily / Weekly / Monthly summaries
   const periodicSummaries = useMemo(() => {

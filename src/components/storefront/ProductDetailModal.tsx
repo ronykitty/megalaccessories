@@ -103,9 +103,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </span>
               </div>
               <div className="bg-white border border-slate-200 rounded-lg p-3">
-                <span className="block text-slate-500">Available Stock</span>
-                <span className="font-semibold font-mono tabular-nums text-slate-900 mt-0.5 block">
-                  {product.stockQty} {product.unitType}
+                <span className="block text-slate-500">Supply Status</span>
+                <span
+                  className={`font-semibold mt-0.5 block ${
+                    product.stockQty > 0 ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {product.stockQty > 0 ? 'Ready Supply' : 'Out of Stock'}
                 </span>
               </div>
             </div>
@@ -195,19 +199,17 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <input
                     type="number"
                     min={1}
-                    max={Math.max(1, product.stockQty)}
+                    max={999999}
                     value={qtyInput}
                     onChange={(e) => setQtyInput(e.target.value)}
                     onBlur={() =>
-                      setQtyInput(
-                        String(Math.min(Math.max(1, product.stockQty), Math.max(1, Number(qtyInput) || 1)))
-                      )
+                      setQtyInput(String(Math.min(999999, Math.max(1, Number(qtyInput) || 1))))
                     }
                     className="w-16 text-center font-mono tabular-nums text-sm font-semibold text-slate-900 focus:outline-none"
                   />
                   <button
                     type="button"
-                    onClick={() => setQtyInput(String(Math.min(Math.max(1, product.stockQty), qty + 1)))}
+                    onClick={() => setQtyInput(String(Math.min(999999, qty + 1)))}
                     aria-label="Increase quantity"
                     className="w-10 h-11 flex items-center justify-center text-slate-600 hover:text-slate-900"
                   >

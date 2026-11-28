@@ -8,9 +8,13 @@ import { GoogleGenAI, Type } from '@google/genai';
 import {
   accountsStore,
   authenticateCredentials,
+  authenticateWorkerCredentials,
   extractBearerUser,
+  extractBearerWorker,
   hashPasscode,
+  listWorkerAccounts,
   SUPER_ADMIN_EMAIL,
+  upsertWorkerAccount,
   type SessionPayload,
 } from './lib/authServer';
 
@@ -159,6 +163,87 @@ async function startServer() {
         hasPasscode: Boolean(a.passHash),
       })),
     });
+  });
+
+  // ---------- Staff & Van Driver Portal Auth Routes ----------
+  app.post('/api/worker/login', (req: Request, res: Response) => {
+    const { userId, password } = req.body ?? {};
+    const result = authenticateWorkerCredentials(userId, password);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ token: result.token, worker: result.worker });
+  });
+
+  app.get('/api/worker/session', (req: Request, res: Response) => {
+    const worker = extractBearerWorker(req.headers.authorization);
+    if (!worker) {
+      res.status(401).json({ error: 'সেশন মেয়াদোত্তীর্ণ। অনুগ্রহ করে পুনরায় লগইন করুন।' });
+      return;
+    }
+    res.json({
+      valid: true,
+      worker: {
+        userId: worker.userId,
+        workerType: worker.workerType,
+        workerId: worker.workerId,
+        displayName: worker.displayName,
+      },
+    });
+  });
+
+  app.get('/api/worker/accounts', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const canManage =
+      req.user?.role === 'super_admin' ||
+      req.user?.role === 'manager' ||
+      req.user?.permissions?.canManageUsers;
+    if (!canManage) {
+      res.status(403).json({ error: 'শুধুমাত্র সুপার অ্যাডমিন বা ম্যানেজার স্টাফ ও ভ্যান ড্রাইভারের লগইন আইডি দেখতে পারবেন।' });
+      return;
+    }
+    res.json({ accounts: listWorkerAccounts() });
+  });
+
+  app.post('/api/worker/manage-account', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    const canManage =
+      req.user?.role === 'super_admin' ||
+      req.user?.role === 'manager' ||
+      req.user?.permissions?.canManageUsers;
+    if (!canManage) {
+      res.status(403).json({ error: 'শুধুমাত্র সুপার অ্যাডমিন বা ম্যানেজার স্টাফ/ড্রাইভারের লগইন আইডি ও পাসওয়ার্ড সেট করতে পারবেন।' });
+      return;
+    }
+    const { workerType, workerId, displayName, userId, password, active } = req.body ?? {};
+    if (workerType !== 'staff' && workerType !== 'van_driver') {
+      res.status(400).json({ error: 'workerType অবশ্যই staff অথবা van_driver হতে হবে।' });
+      return;
+    }
+    if (typeof workerId !== 'string' || !workerId.trim()) {
+      res.status(400).json({ error: 'স্টাফ বা ড্রাইভার নির্বাচন করুন।' });
+      return;
+    }
+    if (typeof userId !== 'string' || !userId.trim()) {
+      res.status(400).json({ error: 'ইউজার আইডি দিন।' });
+      return;
+    }
+
+    const result = upsertWorkerAccount({
+      workerType,
+      workerId: workerId.trim(),
+      displayName: typeof displayName === 'string' ? displayName : '',
+      userId,
+      password: typeof password === 'string' ? password : undefined,
+      active: typeof active === 'boolean' ? active : undefined,
+      updatedBy: req.user?.email ?? 'admin',
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({ ok: true, accounts: result.accounts });
   });
 
   app.post('/api/ai/scan-invoice', requireAuth, async (req: AuthenticatedRequest, res: Response) => {

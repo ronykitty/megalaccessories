@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  Calendar,
   Camera,
   CheckCircle2,
   Cog,
   Edit3,
+  Eye,
+  EyeOff,
   Factory,
+  KeyRound,
   Landmark,
   PackageOpen,
   Plus,
@@ -13,6 +17,7 @@ import {
   Truck,
   User,
   Wrench,
+  X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import {
@@ -23,7 +28,23 @@ import {
   WORKSHOP_WORK_TYPES,
 } from '../../data/seedData';
 import type { ExpenseCategory, PaymentMethod, VanDriver } from '../../types';
-import { formatBDT, formatDateTime, normalizeBdPhone, toEnDigits } from '../../utils/format';
+import {
+  formatBDT,
+  formatDateTime,
+  getThursdayWeekInfo,
+  normalizeBdPhone,
+  toEnDigits,
+  type ThursdayWeekInfo,
+} from '../../utils/format';
+
+interface DriverPortalCred {
+  workerType: 'staff' | 'van_driver';
+  workerId: string;
+  userId: string;
+  name: string;
+  active: boolean;
+  updatedAt: string;
+}
 
 export const FactoryExpensesTab: React.FC = () => {
   const {
@@ -35,6 +56,7 @@ export const FactoryExpensesTab: React.FC = () => {
     bankLoans,
     staffMembers,
     authUser,
+    authToken,
     addRawMaterialPurchase,
     addVanDriver,
     updateVanDriver,
@@ -45,6 +67,11 @@ export const FactoryExpensesTab: React.FC = () => {
     recordLoanPayment,
     archiveAndDeleteRecord,
   } = useStore();
+
+  const canManageWorkerAuth =
+    authUser?.role === 'super_admin' ||
+    authUser?.role === 'manager' ||
+    Boolean(authUser?.permissions?.canManageUsers);
 
   const canDelete =
     authUser?.role === 'super_admin' ||
@@ -133,6 +160,44 @@ export const FactoryExpensesTab: React.FC = () => {
   const [newBankName, setNewBankName] = useState('');
   const [newLoanTotal, setNewLoanTotal] = useState('');
   const [newLoanEmi, setNewLoanEmi] = useState('');
+
+  // Thursday Weekly Cycle & Van Driver Portal Login State
+  const currentWeekInfo = useMemo(
+    () => getThursdayWeekInfo(new Date().toISOString().slice(0, 10)),
+    []
+  );
+  const [vanWeekFilter, setVanWeekFilter] = useState<string>('all');
+  const [vanDriverFilter, setVanDriverFilter] = useState<string>('all');
+  const [driverAccounts, setDriverAccounts] = useState<Map<string, DriverPortalCred>>(new Map());
+  const [credModalDriver, setCredModalDriver] = useState<VanDriver | null>(null);
+  const [drvCredUserId, setDrvCredUserId] = useState('');
+  const [drvCredPassword, setDrvCredPassword] = useState('');
+  const [drvCredActive, setDrvCredActive] = useState(true);
+  const [drvCredShowPass, setDrvCredShowPass] = useState(false);
+  const [drvCredSaving, setDrvCredSaving] = useState(false);
+  const [drvCredError, setDrvCredError] = useState('');
+
+  const loadDriverAccounts = useCallback(async () => {
+    if (!canManageWorkerAuth || !authToken) return;
+    try {
+      const res = await fetch('/api/worker/accounts', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { accounts?: DriverPortalCred[] };
+      const map = new Map<string, DriverPortalCred>();
+      (data.accounts ?? [])
+        .filter((a) => a.workerType === 'van_driver')
+        .forEach((a) => map.set(a.workerId, a));
+      setDriverAccounts(map);
+    } catch {
+      // ignore offline
+    }
+  }, [authToken, canManageWorkerAuth]);
+
+  useEffect(() => {
+    loadDriverAccounts();
+  }, [loadDriverAccounts]);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -253,6 +318,62 @@ export const FactoryExpensesTab: React.FC = () => {
     return map;
   }, [vanDrivers, vanLogs]);
 
+  const thursdayWeeksSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        info: ThursdayWeekInfo;
+        pieces: number;
+        earned: number;
+        paid: number;
+        unpaid: number;
+        logCount: number;
+      }
+    >();
+    const seedCurrent = currentWeekInfo;
+    map.set(seedCurrent.weekKey, {
+      info: seedCurrent,
+      pieces: 0,
+      earned: 0,
+      paid: 0,
+      unpaid: 0,
+      logCount: 0,
+    });
+    vanLogs.forEach((l) => {
+      if (vanDriverFilter !== 'all' && l.driverId !== vanDriverFilter) return;
+      const w = getThursdayWeekInfo(l.date);
+      const prev = map.get(w.weekKey) ?? {
+        info: w,
+        pieces: 0,
+        earned: 0,
+        paid: 0,
+        unpaid: 0,
+        logCount: 0,
+      };
+      const earned = prev.earned + l.totalWage;
+      const paid = prev.paid + l.paidAmount;
+      map.set(w.weekKey, {
+        info: w,
+        pieces: prev.pieces + l.piecesDelivered,
+        earned,
+        paid,
+        unpaid: earned - paid,
+        logCount: prev.logCount + 1,
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => b.info.weekKey.localeCompare(a.info.weekKey));
+  }, [currentWeekInfo, vanDriverFilter, vanLogs]);
+
+  const filteredVanLogs = useMemo(() => {
+    return vanLogs.filter((l) => {
+      if (vanDriverFilter !== 'all' && l.driverId !== vanDriverFilter) return false;
+      if (vanWeekFilter !== 'all' && getThursdayWeekInfo(l.date).weekKey !== vanWeekFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [vanDriverFilter, vanLogs, vanWeekFilter]);
+
   const handleVanSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDriver) return;
@@ -314,20 +435,75 @@ export const FactoryExpensesTab: React.FC = () => {
     showToast(`${selectedDriver.name}-এর ডেলিভারি হিসাব সংরক্ষিত হয়েছে।`);
   };
 
-  const handleWeeklyClear = (drv: VanDriver, unpaid: number) => {
+  const handleWeeklyClear = (drv: VanDriver, unpaid: number, weekDate?: string, weekLabel?: string) => {
     if (unpaid <= 0) return;
     recordVanDelivery({
       driverId: drv.id,
       driverName: drv.name,
       entryType: 'weekly_clear',
-      date: new Date().toISOString().slice(0, 10),
+      date: weekDate || new Date().toISOString().slice(0, 10),
       piecesDelivered: 0,
       ratePerPiece: drv.ratePerPiece,
       totalWage: 0,
       paidAmount: unpaid,
-      note: 'সাপ্তাহিক বিল সম্পূর্ণ ক্লিয়ার',
+      note: weekLabel ? `${weekLabel} — বৃহস্পতিবার বিল ক্লিয়ার` : 'বৃহস্পতিবার সাপ্তাহিক বিল ক্লিয়ার',
     });
     showToast(`${drv.name}-এর বকেয়া ${formatBDT(unpaid)} ক্লিয়ার করা হয়েছে।`);
+  };
+
+  const openDriverCredModal = (drv: VanDriver) => {
+    const existing = driverAccounts.get(drv.id);
+    const suggestedId =
+      existing?.userId ||
+      drv.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 10) ||
+      `van_${drv.phone.slice(-4)}`;
+    setCredModalDriver(drv);
+    setDrvCredUserId(suggestedId);
+    setDrvCredPassword('');
+    setDrvCredActive(existing ? existing.active : true);
+    setDrvCredShowPass(false);
+    setDrvCredError('');
+  };
+
+  const handleSaveDriverCred = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credModalDriver || !authToken) return;
+    setDrvCredError('');
+    setDrvCredSaving(true);
+    try {
+      const res = await fetch('/api/worker/manage-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          workerType: 'van_driver',
+          workerId: credModalDriver.id,
+          name: credModalDriver.name,
+          userId: drvCredUserId.trim(),
+          password: drvCredPassword.trim() || undefined,
+          active: drvCredActive,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; account?: DriverPortalCred };
+      if (!res.ok) {
+        setDrvCredError(data.error ?? 'লগইন তথ্য সেভ করা যায়নি।');
+      } else {
+        await loadDriverAccounts();
+        setCredModalDriver(null);
+        showToast(
+          `${credModalDriver.name}-এর পোর্টাল ইউজার আইডি (${data.account?.userId || drvCredUserId}) সেভ হয়েছে।`
+        );
+      }
+    } catch {
+      setDrvCredError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+    } finally {
+      setDrvCredSaving(false);
+    }
   };
 
   const handleSaveDriverRates = (e: React.FormEvent) => {
@@ -1233,7 +1409,7 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 5. Van Drivers 3 Drivers Itemized Delivery, Courier & Weekly Clear */}
+      {/* 5. Van Drivers 3 Drivers Itemized Delivery, Courier & Thursday Weekly Clear */}
       {subTab === 'van' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1244,6 +1420,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 paid: 0,
                 unpaid: 0,
               };
+              const drvCred = driverAccounts.get(drv.id);
               return (
                 <div
                   key={drv.id}
@@ -1263,22 +1440,42 @@ export const FactoryExpensesTab: React.FC = () => {
                     <div className="min-w-0 flex-1 text-xs">
                       <span className="font-bold text-slate-900 block truncate">{drv.name}</span>
                       <span className="font-mono text-slate-500 block">{drv.phone}</span>
+                      {drvCred && (
+                        <span className="text-[10px] font-mono text-blue-800 block">
+                          ID: {drvCred.userId} {!drvCred.active ? '(বন্ধ)' : ''}
+                        </span>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingDriver(drv);
-                        setDrvDoubleRate(String(drv.rateDouble ?? drv.ratePerPiece));
-                        setDrvSingleRate(String(drv.rateSingle ?? drv.ratePerPiece));
-                        setDrv7Rate(String(drv.rate7Inch ?? drv.ratePerPiece));
-                        setDrv4Rate(String(drv.rate4Inch ?? drv.ratePerPiece));
-                      }}
-                      title="পিস রেট এডিট"
-                      className="p-1.5 border border-slate-300 rounded-lg hover:bg-white text-slate-700"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {canManageWorkerAuth && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openDriverCredModal(drv);
+                          }}
+                          title="ড্রাইভার লগইন আইডি ও পাসওয়ার্ড সেট"
+                          className="p-1.5 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg text-blue-900"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingDriver(drv);
+                          setDrvDoubleRate(String(drv.rateDouble ?? drv.ratePerPiece));
+                          setDrvSingleRate(String(drv.rateSingle ?? drv.ratePerPiece));
+                          setDrv7Rate(String(drv.rate7Inch ?? drv.ratePerPiece));
+                          setDrv4Rate(String(drv.rate4Inch ?? drv.ratePerPiece));
+                        }}
+                        title="পিস রেট এডিট"
+                        className="p-1.5 border border-slate-300 rounded-lg hover:bg-white text-slate-700"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="text-[11px] font-mono text-slate-600 grid grid-cols-2 gap-1 bg-slate-50 p-2 rounded-lg border border-slate-100">
@@ -1314,12 +1511,91 @@ export const FactoryExpensesTab: React.FC = () => {
                       }}
                       className="w-full h-8 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold rounded-lg"
                     >
-                      সাপ্তাহিক বিল ক্লিয়ার ({formatBDT(bal.unpaid)})
+                      বৃহস্পতিবার সাপ্তাহিক বিল ক্লিয়ার ({formatBDT(bal.unpaid)})
                     </button>
                   )}
                 </div>
               );
             })}
+          </div>
+
+          {/* Thursday-to-Thursday Weekly Cycle Bar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-blue-900" />
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    বৃহস্পতিবার সাপ্তাহিক হিসাব চক্র (শুক্রবার → বৃহস্পতিবার ক্লোজিং)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    চলতি সপ্তাহ: {currentWeekInfo.startDateStr} থেকে {currentWeekInfo.thuDateStr} (বৃহস্পতিবার)
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={vanDriverFilter}
+                  onChange={(e) => setVanDriverFilter(e.target.value)}
+                  className="h-8 px-2.5 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="all">সব ড্রাইভার</option>
+                  {vanDrivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={vanWeekFilter}
+                  onChange={(e) => setVanWeekFilter(e.target.value)}
+                  className="h-8 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
+                >
+                  <option value="all">সকল সপ্তাহ</option>
+                  {thursdayWeeksSummary.map((w) => (
+                    <option key={w.info.weekKey} value={w.info.weekKey}>
+                      বৃহ. {w.info.thuDateStr} ({w.info.startDateStr}→)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {thursdayWeeksSummary.slice(0, 4).map((w) => {
+                const isSelected = vanWeekFilter === w.info.weekKey;
+                return (
+                  <button
+                    key={w.info.weekKey}
+                    type="button"
+                    onClick={() =>
+                      setVanWeekFilter(isSelected ? 'all' : w.info.weekKey)
+                    }
+                    className={`text-left p-3 rounded-lg border text-xs transition-colors ${
+                      isSelected
+                        ? 'border-blue-900 bg-blue-50/70'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900 flex items-center justify-between gap-1">
+                      <span>{w.info.labelBn}</span>
+                      {w.info.weekKey === currentWeekInfo.weekKey && (
+                        <span className="text-[10px] font-semibold text-blue-800">চলতি</span>
+                      )}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                      {w.info.startDateStr} → {w.info.thuDateStr}
+                    </div>
+                    <div className="flex justify-between font-mono text-[11px] mt-2 pt-1.5 border-t border-slate-200">
+                      <span>{w.pieces} পিস</span>
+                      <span className={w.unpaid > 0 ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>
+                        {w.unpaid > 0 ? `বাকি ${formatBDT(w.unpaid)}` : `বিল ${formatBDT(w.earned)}`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {editingDriver && (
@@ -1615,8 +1891,20 @@ export const FactoryExpensesTab: React.FC = () => {
             </div>
 
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 font-bold text-xs text-slate-800">
-                ভ্যানগাড়ি ডেলিভারি, কুরিয়ার ও সাপ্তাহিক মজুরি তালিকা
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 font-bold text-xs text-slate-800 flex items-center justify-between">
+                <span>ভ্যানগাড়ি ডেলিভারি, কুরিয়ার ও বৃহস্পতিবার সাপ্তাহিক তালিকা ({filteredVanLogs.length} টি)</span>
+                {(vanWeekFilter !== 'all' || vanDriverFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVanWeekFilter('all');
+                      setVanDriverFilter('all');
+                    }}
+                    className="text-[11px] text-blue-800 hover:underline font-medium"
+                  >
+                    ফিল্টার রিসেট
+                  </button>
+                )}
               </div>
               <div className="overflow-x-auto max-h-[640px] overflow-y-auto">
                 <table className="w-full text-xs text-left">
@@ -1629,46 +1917,151 @@ export const FactoryExpensesTab: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {vanLogs.map((l) => (
-                      <tr key={l.id} className="border-b border-slate-100">
-                        <td className="py-2.5 px-4">
-                          <span className="font-semibold text-slate-900 block">{l.driverName}</span>
-                          <span className="text-[11px] font-mono text-slate-500">{l.date}</span>
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {l.entryType === 'advance' ? (
-                            <span className="text-amber-700 font-semibold">অগ্রিম টাকা</span>
-                          ) : l.entryType === 'weekly_clear' ? (
-                            <span className="text-emerald-700 font-semibold">সাপ্তাহিক বিল ক্লিয়ার</span>
-                          ) : (
-                            <span className="block text-slate-800">
-                              {l.piecesDelivered} পিস{' '}
-                              {l.doubleQty ? `(ডাবল ${l.doubleQty}) ` : ''}
-                              {l.singleQty ? `(সিঙ্গেল ${l.singleQty}) ` : ''}
-                              {l.sevenInchQty ? `(৭" ${l.sevenInchQty}) ` : ''}
-                              {l.fourInchQty ? `(৪" ${l.fourInchQty}) ` : ''}
-                              {l.otherQty ? `(${l.otherItemName || 'আদার্স'} ${l.otherQty})` : ''}
+                    {filteredVanLogs.map((l) => {
+                      const wk = getThursdayWeekInfo(l.date);
+                      return (
+                        <tr key={l.id} className="border-b border-slate-100">
+                          <td className="py-2.5 px-4">
+                            <span className="font-semibold text-slate-900 block">{l.driverName}</span>
+                            <span className="text-[11px] font-mono text-slate-500 block">{l.date}</span>
+                            <span className="text-[10px] text-blue-800 block">
+                              বৃহ. ক্লোজিং: {wk.thuDateStr}
                             </span>
-                          )}
-                          <span className="text-[11px] text-slate-500">
-                            {l.courierLocation ? `${l.courierLocation} · ` : ''}
-                            {l.note}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold">
-                          {formatBDT(l.totalWage)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap">
-                          {formatBDT(l.paidAmount)}
-                          {renderDeleteButton('van_log', l.id)}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {l.entryType === 'advance' ? (
+                              <span className="text-amber-700 font-semibold">অগ্রিম টাকা</span>
+                            ) : l.entryType === 'weekly_clear' ? (
+                              <span className="text-emerald-700 font-semibold">সাপ্তাহিক বিল ক্লিয়ার</span>
+                            ) : (
+                              <span className="block text-slate-800">
+                                {l.piecesDelivered} পিস{' '}
+                                {l.doubleQty ? `(ডাবল ${l.doubleQty}) ` : ''}
+                                {l.singleQty ? `(সিঙ্গেল ${l.singleQty}) ` : ''}
+                                {l.sevenInchQty ? `(৭" ${l.sevenInchQty}) ` : ''}
+                                {l.fourInchQty ? `(৪" ${l.fourInchQty}) ` : ''}
+                                {l.otherQty ? `(${l.otherItemName || 'আদার্স'} ${l.otherQty})` : ''}
+                              </span>
+                            )}
+                            <span className="text-[11px] text-slate-500">
+                              {l.courierLocation ? `${l.courierLocation} · ` : ''}
+                              {l.note}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold">
+                            {formatBDT(l.totalWage)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap">
+                            {formatBDT(l.paidAmount)}
+                            {renderDeleteButton('van_log', l.id)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
+
+          {/* Van Driver Portal Login ID & Password Modal */}
+          {credModalDriver && canManageWorkerAuth && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+              onClick={() => setCredModalDriver(null)}
+            >
+              <div
+                className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-6 space-y-4 my-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      ভ্যান ড্রাইভার পোর্টাল লগইন সেট করুন
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {credModalDriver.name} · পোর্টাল: <span className="font-mono">/staff</span> বা <span className="font-mono">/স্টাফ</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCredModalDriver(null)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {drvCredError && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-700 font-medium">
+                    {drvCredError}
+                  </div>
+                )}
+
+                <form onSubmit={handleSaveDriverCred} className="space-y-3 text-xs">
+                  <div>
+                    <label className="text-slate-600 font-medium block mb-1">
+                      ইউজার আইডি (User ID — ইংরেজি অক্ষর/সংখ্যা)
+                    </label>
+                    <input
+                      required
+                      minLength={3}
+                      maxLength={32}
+                      placeholder="যেমন: kamal_van1"
+                      value={drvCredUserId}
+                      onChange={(e) => setDrvCredUserId(e.target.value)}
+                      className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 font-medium block mb-1">
+                      পাসওয়ার্ড{' '}
+                      {driverAccounts.has(credModalDriver.id)
+                        ? '(পরিবর্তন না করলে খালি রাখুন)'
+                        : '(সর্বনিম্ন ৪ অক্ষর)'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={drvCredShowPass ? 'text' : 'password'}
+                        required={!driverAccounts.has(credModalDriver.id)}
+                        minLength={4}
+                        placeholder="ড্রাইভারের লগইন পাসওয়ার্ড দিন"
+                        value={drvCredPassword}
+                        onChange={(e) => setDrvCredPassword(e.target.value)}
+                        className="w-full h-10 px-3 pr-10 border border-slate-300 rounded-lg font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setDrvCredShowPass((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        {drvCredShowPass ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={drvCredActive}
+                      onChange={(e) => setDrvCredActive(e.target.checked)}
+                    />
+                    <span>লগইন এক্সেস চালু রাখুন (Active)</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={drvCredSaving}
+                    className="w-full h-10 bg-blue-900 hover:bg-blue-950 disabled:opacity-60 text-white font-semibold rounded-lg"
+                  >
+                    {drvCredSaving ? 'সংরক্ষণ হচ্ছে...' : 'লগইন তথ্য সেভ করুন'}
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
