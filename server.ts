@@ -115,11 +115,11 @@ async function startServer() {
       return;
     }
     const { action, email, name, role, passcode, active, permissions } = req.body ?? {};
-    if (typeof email !== 'string' || !email.includes('@')) {
-      res.status(400).json({ error: 'সঠিক ইমেইল দিন।' });
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (cleanEmail.length < 2 || /\s/.test(cleanEmail)) {
+      res.status(400).json({ error: 'সঠিক ইউজার নাম বা ইমেইল দিন (স্পেস ছাড়া কমপক্ষে ২ অক্ষর)।' });
       return;
     }
-    const cleanEmail = email.trim().toLowerCase();
 
     if (action === 'delete') {
       if (cleanEmail === SUPER_ADMIN_EMAIL) {

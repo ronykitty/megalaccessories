@@ -103,6 +103,7 @@ const STORAGE_KEY = 'megal_accessories_erp_v3';
 const CART_STORAGE_KEY = 'megal_accessories_cart_v3';
 const WISHLIST_STORAGE_KEY = 'megal_accessories_wishlist_v3';
 const ADMIN_SESSION_STORAGE_KEY = 'megal_admin_session_v1';
+const LAST_LOCAL_WRITE_KEY = 'megal_last_local_write_v1';
 
 function loadAdminSession(): { token: string | null; user: AuthUser | null } {
   try {
@@ -405,6 +406,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const hadLocalStorageOnBoot = useRef<boolean>(Boolean(localStorage.getItem(STORAGE_KEY)));
   const cloudHydratedRef = useRef<boolean>(false);
+  const suppressNextLocalPersistRef = useRef<boolean>(false);
+  const suppressNextCloudPushRef = useRef<boolean>(false);
+  const initialRenderDoneRef = useRef<boolean>(false);
 
   const [initialAdminSession] = useState(loadAdminSession);
   const [authToken, setAuthToken] = useState<string | null>(initialAdminSession.token);
@@ -488,22 +492,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (cancelled) return;
         if (!error) {
           setSupabaseStatus('connected');
-          // On fresh device with empty localStorage, try loading cloud snapshot automatically
-          if (!hadLocalStorageOnBoot.current && !cloudHydratedRef.current) {
+          if (!cloudHydratedRef.current) {
             cloudHydratedRef.current = true;
             const { data: snap } = await client
               .from('app_settings')
-              .select('config')
+              .select('config, updated_at')
               .eq('id', 'erp_cloud_snapshot_v1')
               .maybeSingle();
             if (!cancelled && snap?.config && typeof snap.config === 'object') {
               const cfg = snap.config as Partial<PersistedState>;
               if (Array.isArray(cfg.products) && Array.isArray(cfg.orders)) {
-                setState((prev) => ({
-                  ...prev,
-                  ...cfg,
-                  settings: { ...prev.settings, ...(cfg.settings ?? {}) },
-                }));
+                const cloudMs = snap.updated_at ? Date.parse(String(snap.updated_at)) : 0;
+                const localMs = Number(localStorage.getItem(LAST_LOCAL_WRITE_KEY) || '0') || 0;
+                const shouldHydrate =
+                  !authToken || !hadLocalStorageOnBoot.current || (cloudMs > 0 && cloudMs > localMs);
+                if (shouldHydrate) {
+                  suppressNextCloudPushRef.current = true;
+                  try {
+                    if (cloudMs > 0) {
+                      localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(cloudMs));
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  setState((prev) => ({
+                    ...prev,
+                    ...cfg,
+                    settings: { ...prev.settings, ...(cfg.settings ?? {}) },
+                  }));
+                }
               }
             }
           }
@@ -519,11 +536,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       cancelled = true;
     };
-  }, [state.settings.supabaseUrl, state.settings.supabaseAnonKey]);
+  }, [authToken, state.settings.supabaseUrl, state.settings.supabaseAnonKey]);
+
+  // Real-time same-browser cross-tab sync (so /admin updates immediately appear in /staff tab)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as Partial<PersistedState>;
+        if (!Array.isArray(parsed.products) || !Array.isArray(parsed.orders)) return;
+        suppressNextLocalPersistRef.current = true;
+        suppressNextCloudPushRef.current = true;
+        setState((prev) => ({
+          ...prev,
+          ...parsed,
+          settings: { ...prev.settings, ...(parsed.settings ?? {}) },
+        }));
+      } catch {
+        // ignore malformed storage event
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
+    if (suppressNextLocalPersistRef.current) {
+      suppressNextLocalPersistRef.current = false;
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (initialRenderDoneRef.current) {
+        localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(Date.now()));
+      } else {
+        initialRenderDoneRef.current = true;
+      }
     } catch {
       // ignore quota errors
     }
@@ -532,20 +580,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Debounced auto-sync of ERP snapshot to Supabase when connected & authenticated
   useEffect(() => {
     if (supabaseStatus !== 'connected' || !authToken) return;
+    if (suppressNextCloudPushRef.current) {
+      suppressNextCloudPushRef.current = false;
+      return;
+    }
     const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
     if (!client) return;
     const timer = setTimeout(() => {
       const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = state.settings;
       const snapshot = { ...state, settings: safeSettings };
-      void client.from('app_settings').upsert(
-        {
-          id: 'erp_cloud_snapshot_v1',
-          config: snapshot,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'id' }
-      );
-    }, 2000);
+      const nowIso = new Date().toISOString();
+      void client
+        .from('app_settings')
+        .upsert(
+          {
+            id: 'erp_cloud_snapshot_v1',
+            config: snapshot,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        )
+        .then(({ error }) => {
+          if (!error) {
+            try {
+              localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(Date.parse(nowIso) || Date.now()));
+            } catch {
+              // ignore
+            }
+          }
+        });
+    }, 500);
     return () => clearTimeout(timer);
   }, [authToken, state, supabaseStatus]);
 
@@ -2548,6 +2612,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cfg = data.config as Partial<PersistedState>;
       if (!Array.isArray(cfg.products) || !Array.isArray(cfg.orders)) {
         return { ok: false, message: 'ক্লাউড ডাটা ফরম্যাট সঠিক নয়।' };
+      }
+      suppressNextCloudPushRef.current = true;
+      try {
+        const cloudMs = data.updated_at ? Date.parse(String(data.updated_at)) : Date.now();
+        localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(cloudMs || Date.now()));
+      } catch {
+        // ignore
       }
       setState((prev) => ({
         ...prev,

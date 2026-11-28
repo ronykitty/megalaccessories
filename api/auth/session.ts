@@ -25,7 +25,10 @@ function verifyBearer(authHeader: string | string[] | undefined): SessionPayload
     return null;
   }
   try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload & {
+      tokenKind?: string;
+    };
+    if (parsed.tokenKind === 'worker') return null;
     if (Date.now() > parsed.exp) return null;
     if (parsed.role !== 'super_admin' && parsed.role !== 'manager' && parsed.role !== 'staff') {
       return null;

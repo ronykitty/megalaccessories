@@ -327,7 +327,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   ইউজার রোল, পাসকোড ও এক্সেস ম্যানেজমেন্ট
                 </h2>
                 <p className="text-slate-500 mt-0.5">
-                  নতুন যেকোনো ইমেইলে এক্সেস দিন অথবা বিদ্যমান অ্যাকাউন্টের এক্সেস বাতিল/আপডেট করুন।
+                  নতুন যেকোনো ইউজার নাম বা ইমেইলে এক্সেস দিন অথবা বিদ্যমান অ্যাকাউন্টের এক্সেস বাতিল/আপডেট করুন।
                 </p>
               </div>
               <button
@@ -354,11 +354,11 @@ export const SettingsDiagnosticsTab: React.FC = () => {
             <form onSubmit={handleSaveAccount} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-medium text-slate-700 block mb-1">ইমেইল ঠিকানা</label>
+                  <label className="font-medium text-slate-700 block mb-1">ইউজার নাম বা ইমেইল</label>
                   <input
-                    type="email"
+                    type="text"
                     required
-                    placeholder="example@gmail.com"
+                    placeholder="boss বা example@gmail.com"
                     value={accEmail}
                     onChange={(e) => setAccEmail(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
@@ -484,7 +484,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
             </form>
 
             <div className="pt-4 border-t border-slate-200 space-y-2">
-              <h3 className="font-bold text-slate-800">বর্তমান অনুমোদিত ইমেইল তালিকা</h3>
+              <h3 className="font-bold text-slate-800">বর্তমান অনুমোদিত ইউজার/ইমেইল তালিকা</h3>
               {accounts.map((a) => {
                 const isOwner = a.email.toLowerCase() === 'burhanuddinrony@gmail.com';
                 return (

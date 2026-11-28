@@ -53,6 +53,23 @@ const DEFAULT_SEED_ROWS = [
     },
     updated_by: 'system',
   },
+  {
+    email: 'boss',
+    name: 'Boss (বস)',
+    role: 'manager',
+    pass_salt: 'mgl_boss_2026_salt_7e2d',
+    pass_hash:
+      'bbb85d540aefa01a46f7b16a08603a7403c3918c74c9daa3c8ed221cd8ec82ffedf312c766bf21dc11e19e75710f8bd035077ff707945f244ade36c080ec1cda',
+    active: true,
+    permissions: {
+      canDelete: true,
+      canViewReports: true,
+      canManageSettings: false,
+      canRestoreDeleted: false,
+      canManageUsers: false,
+    },
+    updated_by: 'system',
+  },
 ];
 
 function verifyBearer(
@@ -123,6 +140,19 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       if (rows.length === 0) {
         await supabase.from('erp_accounts').upsert(DEFAULT_SEED_ROWS, { onConflict: 'email' });
         rows = DEFAULT_SEED_ROWS;
+      } else if (!rows.some((r) => r.email === 'boss')) {
+        const { count: delCount } = await supabase
+          .from('audit_logs')
+          .select('id', { count: 'exact', head: true })
+          .eq('action', 'DELETE_ERP_USER')
+          .eq('detail', 'boss');
+        if ((delCount ?? 0) === 0) {
+          const bossSeed = DEFAULT_SEED_ROWS.find((r) => r.email === 'boss');
+          if (bossSeed) {
+            await supabase.from('erp_accounts').upsert(bossSeed, { onConflict: 'email' });
+            rows = [...rows, bossSeed];
+          }
+        }
       }
       res.status(200).json({
         accounts: rows.map((a) => ({

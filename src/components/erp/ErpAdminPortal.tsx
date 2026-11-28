@@ -135,13 +135,14 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
                 htmlFor="erp-login-email"
                 className="text-sm font-medium text-slate-700 block mb-1.5"
               >
-                ইমেইল
+                ইমেইল বা ইউজার নাম
               </label>
               <input
                 id="erp-login-email"
-                type="email"
+                type="text"
                 required
                 autoComplete="username"
+                placeholder="boss বা example@gmail.com"
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 className="w-full h-11 px-3.5 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"

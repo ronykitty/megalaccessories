@@ -55,6 +55,23 @@ const DEFAULT_SEED_ROWS = [
     },
     updated_by: 'system',
   },
+  {
+    email: 'boss',
+    name: 'Boss (বস)',
+    role: 'manager',
+    pass_salt: 'mgl_boss_2026_salt_7e2d',
+    pass_hash:
+      'bbb85d540aefa01a46f7b16a08603a7403c3918c74c9daa3c8ed221cd8ec82ffedf312c766bf21dc11e19e75710f8bd035077ff707945f244ade36c080ec1cda',
+    active: true,
+    permissions: {
+      canDelete: true,
+      canViewReports: true,
+      canManageSettings: false,
+      canRestoreDeleted: false,
+      canManageUsers: false,
+    },
+    updated_by: 'system',
+  },
 ];
 
 function defaultPermissionsForRole(role: 'super_admin' | 'manager' | 'staff'): UserPermissions {
@@ -172,15 +189,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   const { action, email, name, role, passcode, active, permissions } = body;
-  if (typeof email !== 'string' || !email.includes('@')) {
-    res.status(400).json({ error: 'সঠিক ইমেইল দিন।' });
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (cleanEmail.length < 2 || /\s/.test(cleanEmail)) {
+    res.status(400).json({ error: 'সঠিক ইউজার নাম বা ইমেইল দিন (স্পেস ছাড়া কমপক্ষে ২ অক্ষর)।' });
     return;
   }
-  const cleanEmail = email.trim().toLowerCase();
 
   const supabase = createClient(supaUrl, serviceKey, { auth: { persistSession: false } });
 
-  // Ensure default seed rows exist on first write so deleting/revoking manager works cleanly
+  // Ensure default seed rows exist on first write so deleting/revoking manager/boss works cleanly
   const { count } = await supabase
     .from('erp_accounts')
     .select('email', { count: 'exact', head: true });
@@ -201,6 +218,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       res.status(500).json({ error: `ডাটাবেজ ত্রুটি: ${delErr.message}` });
       return;
     }
+    await supabase.from('audit_logs').insert({
+      actor_role: user.role,
+      actor_name: user.email,
+      action: 'DELETE_ERP_USER',
+      detail: cleanEmail,
+    });
   } else {
     const { data: existing, error: findErr } = await supabase
       .from('erp_accounts')

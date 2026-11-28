@@ -24,6 +24,7 @@ const SESSION_SECRET = resolveSessionSecret();
 
 export const SUPER_ADMIN_EMAIL = 'burhanuddinrony@gmail.com';
 export const DEFAULT_MANAGER_EMAIL = 'atiqurrahman1913@gmail.com';
+export const DEFAULT_BOSS_USERNAME = 'boss';
 
 export interface StoredHash {
   salt: string;
@@ -110,6 +111,17 @@ const SEED_ACCOUNTS: AccountRecord[] = [
     active: true,
     permissions: defaultPermissionsForRole('manager'),
   },
+  {
+    email: DEFAULT_BOSS_USERNAME,
+    name: 'Boss (বস)',
+    role: 'manager',
+    passHash: {
+      salt: 'mgl_boss_2026_salt_7e2d',
+      hash: 'bbb85d540aefa01a46f7b16a08603a7403c3918c74c9daa3c8ed221cd8ec82ffedf312c766bf21dc11e19e75710f8bd035077ff707945f244ade36c080ec1cda',
+    },
+    active: true,
+    permissions: defaultPermissionsForRole('manager'),
+  },
 ];
 
 function loadAccountsStore(): Map<string, AccountRecord> {
@@ -124,7 +136,12 @@ function loadAccountsStore(): Map<string, AccountRecord> {
       if (Array.isArray(arr) && arr.length > 0) {
         map.clear();
         for (const rec of arr) {
-          if (rec && typeof rec.email === 'string' && rec.email.includes('@')) {
+          if (
+            rec &&
+            typeof rec.email === 'string' &&
+            rec.email.trim().length >= 2 &&
+            !/\s/.test(rec.email.trim())
+          ) {
             const clean = rec.email.trim().toLowerCase();
             map.set(clean, {
               ...rec,
@@ -236,7 +253,7 @@ export function authenticateCredentials(
     }
   | { ok: false; status: number; error: string } {
   if (typeof email !== 'string' || !email.trim()) {
-    return { ok: false, status: 400, error: 'ইমেইল ঠিকানা দিন।' };
+    return { ok: false, status: 400, error: 'ইমেইল বা ইউজার নাম দিন।' };
   }
   if (typeof passcode !== 'string' || !passcode.trim()) {
     return { ok: false, status: 400, error: 'পাসওয়ার্ড দিন।' };
@@ -247,7 +264,7 @@ export function authenticateCredentials(
   const record = accountsStore.get(cleanEmail);
 
   if (!record || !record.active) {
-    return { ok: false, status: 401, error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' };
+    return { ok: false, status: 401, error: 'ভুল ইউজার নাম/ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' };
   }
 
   let valid = false;
@@ -260,7 +277,7 @@ export function authenticateCredentials(
   }
 
   if (!valid) {
-    return { ok: false, status: 401, error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' };
+    return { ok: false, status: 401, error: 'ভুল ইউজার নাম/ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' };
   }
 
   const user: SessionPayload = {

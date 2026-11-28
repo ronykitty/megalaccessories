@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -95,6 +95,30 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
     new Date().toISOString().slice(0, 4)
   );
 
+  // Auto-pull latest cloud records when Supabase connects, when tab regains focus, and every 15s while logged in
+  useEffect(() => {
+    if (supabaseStatus === 'connected') {
+      void pullAllDataFromSupabase();
+    }
+  }, [supabaseStatus, pullAllDataFromSupabase]);
+
+  useEffect(() => {
+    if (!workerToken || !workerSession || supabaseStatus !== 'connected') return;
+    const syncNow = () => {
+      if (document.visibilityState === 'visible') {
+        void pullAllDataFromSupabase();
+      }
+    };
+    window.addEventListener('focus', syncNow);
+    document.addEventListener('visibilitychange', syncNow);
+    const timer = setInterval(syncNow, 15000);
+    return () => {
+      window.removeEventListener('focus', syncNow);
+      document.removeEventListener('visibilitychange', syncNow);
+      clearInterval(timer);
+    };
+  }, [workerToken, workerSession, supabaseStatus, pullAllDataFromSupabase]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
@@ -118,12 +142,12 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
         setLoginLoading(false);
         return;
       }
+      if (supabaseStatus === 'connected') {
+        await pullAllDataFromSupabase().catch(() => {});
+      }
       setWorkerToken(data.token);
       setWorkerSession(data.worker);
       setPasswordInput('');
-      if (supabaseStatus === 'connected') {
-        pullAllDataFromSupabase().catch(() => {});
-      }
     } catch {
       setLoginError('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
     } finally {

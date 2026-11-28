@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const SUPER_ADMIN_EMAIL = 'burhanuddinrony@gmail.com';
 const DEFAULT_MANAGER_EMAIL = 'atiqurrahman1913@gmail.com';
+const DEFAULT_BOSS_USERNAME = 'boss';
 
 interface StoredHash {
   salt: string;
@@ -70,6 +71,16 @@ const SEED_ACCOUNTS: Record<string, AccountSeed> = {
     },
     permissions: DEFAULT_PERMS.manager,
   },
+  [DEFAULT_BOSS_USERNAME]: {
+    email: DEFAULT_BOSS_USERNAME,
+    name: 'Boss (বস)',
+    role: 'manager',
+    passHash: {
+      salt: 'mgl_boss_2026_salt_7e2d',
+      hash: 'bbb85d540aefa01a46f7b16a08603a7403c3918c74c9daa3c8ed221cd8ec82ffedf312c766bf21dc11e19e75710f8bd035077ff707945f244ade36c080ec1cda',
+    },
+    permissions: DEFAULT_PERMS.manager,
+  },
 };
 
 function verifyPasscodeHash(passcode: string, stored: StoredHash): boolean {
@@ -130,7 +141,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const passcode = parsedBody.passcode;
 
     if (typeof email !== 'string' || !email.trim()) {
-      res.status(400).json({ error: 'ইমেইল ঠিকানা দিন।' });
+      res.status(400).json({ error: 'ইমেইল বা ইউজার নাম দিন।' });
       return;
     }
     if (typeof passcode !== 'string' || !passcode.trim()) {
@@ -191,16 +202,46 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       }
     }
 
-    // Fallback to seed accounts if DB isn't seeded yet, or always allow Super Admin seed fallback
+    // Fallback to seed accounts if DB isn't seeded yet, always allow Super Admin seed,
+    // and ensure 'boss' is auto-seeded once even when erp_accounts already had initial rows
     if (!resolved) {
       const seed = SEED_ACCOUNTS[cleanEmail];
       if (seed && (!dbHasRows || cleanEmail === SUPER_ADMIN_EMAIL)) {
         resolved = { ...seed, active: true };
+      } else if (seed && cleanEmail === DEFAULT_BOSS_USERNAME) {
+        let wasDeleted = false;
+        if (supaUrl && serviceKey) {
+          const supabase = createClient(supaUrl, serviceKey, { auth: { persistSession: false } });
+          const { count: delCount } = await supabase
+            .from('audit_logs')
+            .select('id', { count: 'exact', head: true })
+            .eq('action', 'DELETE_ERP_USER')
+            .eq('detail', DEFAULT_BOSS_USERNAME);
+          wasDeleted = (delCount ?? 0) > 0;
+          if (!wasDeleted) {
+            await supabase.from('erp_accounts').upsert(
+              {
+                email: seed.email,
+                name: seed.name,
+                role: seed.role,
+                pass_salt: seed.passHash.salt,
+                pass_hash: seed.passHash.hash,
+                active: true,
+                permissions: seed.permissions,
+                updated_by: 'system',
+              },
+              { onConflict: 'email' }
+            );
+          }
+        }
+        if (!wasDeleted) {
+          resolved = { ...seed, active: true };
+        }
       }
     }
 
     if (!resolved || !resolved.active || !verifyPasscodeHash(input, resolved.passHash)) {
-      res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
+      res.status(401).json({ error: 'ভুল ইউজার নাম/ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
       return;
     }
 
