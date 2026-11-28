@@ -102,6 +102,22 @@ export interface PersistedState {
 const STORAGE_KEY = 'megal_accessories_erp_v3';
 const CART_STORAGE_KEY = 'megal_accessories_cart_v3';
 const WISHLIST_STORAGE_KEY = 'megal_accessories_wishlist_v3';
+const ADMIN_SESSION_STORAGE_KEY = 'megal_admin_session_v1';
+
+function loadAdminSession(): { token: string | null; user: AuthUser | null } {
+  try {
+    if (typeof sessionStorage === 'undefined') return { token: null, user: null };
+    const raw = sessionStorage.getItem(ADMIN_SESSION_STORAGE_KEY);
+    if (!raw) return { token: null, user: null };
+    const parsed = JSON.parse(raw) as { token?: string; user?: AuthUser };
+    if (parsed.token && parsed.user?.email) {
+      return { token: parsed.token, user: parsed.user };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { token: null, user: null };
+}
 
 function loadInitialState(): PersistedState {
   try {
@@ -390,11 +406,41 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const hadLocalStorageOnBoot = useRef<boolean>(Boolean(localStorage.getItem(STORAGE_KEY)));
   const cloudHydratedRef = useRef<boolean>(false);
 
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [initialAdminSession] = useState(loadAdminSession);
+  const [authToken, setAuthToken] = useState<string | null>(initialAdminSession.token);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(initialAdminSession.user);
   const [supabaseStatus, setSupabaseStatus] = useState<
     'checking' | 'connected' | 'tables_missing' | 'not_configured'
   >('checking');
+
+  useEffect(() => {
+    if (!initialAdminSession.token) return;
+    let cancelled = false;
+    fetch('/api/auth/session', {
+      headers: { Authorization: `Bearer ${initialAdminSession.token}` },
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          setAuthToken(null);
+          setAuthUser(null);
+          try {
+            sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        const data = (await res.json()) as { user?: AuthUser };
+        if (data.user) {
+          setAuthUser(data.user);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialAdminSession.token]);
 
   useEffect(() => {
     const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
@@ -489,11 +535,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setSession = useCallback((token: string | null, user: AuthUser | null) => {
     setAuthToken(token);
     setAuthUser(user);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (token && user) {
+          sessionStorage.setItem(ADMIN_SESSION_STORAGE_KEY, JSON.stringify({ token, user }));
+        } else {
+          sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
   const logout = useCallback(() => {
     setAuthToken(null);
     setAuthUser(null);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(ADMIN_SESSION_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
   }, []);
 
   const appendAudit = (

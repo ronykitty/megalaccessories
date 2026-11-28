@@ -2,7 +2,25 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET_FILE = path.resolve(process.cwd(), '.megal-session-secret');
+
+function resolveSessionSecret(): string {
+  const fromEnv = process.env.SESSION_SECRET?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const saved = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 export const SUPER_ADMIN_EMAIL = 'burhanuddinrony@gmail.com';
 export const DEFAULT_MANAGER_EMAIL = 'atiqurrahman1913@gmail.com';
@@ -336,6 +354,7 @@ export function authenticateWorkerCredentials(
         userId: string;
         workerType: WorkerKind;
         workerId: string;
+        name: string;
         displayName: string;
       };
     }
@@ -375,6 +394,7 @@ export function authenticateWorkerCredentials(
       userId: payload.userId,
       workerType: payload.workerType,
       workerId: payload.workerId,
+      name: payload.displayName,
       displayName: payload.displayName,
     },
   };
@@ -385,6 +405,7 @@ export function listWorkerAccounts() {
     userId: a.userId,
     workerType: a.workerType,
     workerId: a.workerId,
+    name: a.displayName,
     displayName: a.displayName,
     active: a.active,
     updatedAt: a.updatedAt,
@@ -401,7 +422,13 @@ export function upsertWorkerAccount(params: {
   password?: string;
   active?: boolean;
   updatedBy: string;
-}): { ok: true; accounts: ReturnType<typeof listWorkerAccounts> } | { ok: false; status: number; error: string } {
+}):
+  | {
+      ok: true;
+      account: ReturnType<typeof listWorkerAccounts>[number];
+      accounts: ReturnType<typeof listWorkerAccounts>;
+    }
+  | { ok: false; status: number; error: string } {
   const cleanUserId = normalizeWorkerUserId(params.userId);
   if (!isValidWorkerUserId(cleanUserId)) {
     return {
@@ -448,7 +475,7 @@ export function upsertWorkerAccount(params: {
     workerAccountsStore.delete(existingKey);
   }
 
-  workerAccountsStore.set(cleanUserId, {
+  const saved: WorkerAccountRecord = {
     userId: cleanUserId,
     workerType: params.workerType,
     workerId: params.workerId,
@@ -457,8 +484,20 @@ export function upsertWorkerAccount(params: {
     active: typeof params.active === 'boolean' ? params.active : (existingRecord?.active ?? true),
     updatedAt: new Date().toISOString(),
     updatedBy: params.updatedBy,
-  });
+  };
+  workerAccountsStore.set(cleanUserId, saved);
 
   saveWorkerStore(workerAccountsStore);
-  return { ok: true, accounts: listWorkerAccounts() };
+  const account = {
+    userId: saved.userId,
+    workerType: saved.workerType,
+    workerId: saved.workerId,
+    name: saved.displayName,
+    displayName: saved.displayName,
+    active: saved.active,
+    updatedAt: saved.updatedAt,
+    updatedBy: saved.updatedBy,
+    hasPassword: true,
+  };
+  return { ok: true, account, accounts: listWorkerAccounts() };
 }

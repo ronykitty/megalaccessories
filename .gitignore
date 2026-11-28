@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+.megal-worker-auth.json
+.megal-session-secret

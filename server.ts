@@ -16,7 +16,7 @@ import {
   SUPER_ADMIN_EMAIL,
   upsertWorkerAccount,
   type SessionPayload,
-} from './lib/authServer';
+} from './lib/authServer.ts';
 
 dotenv.config();
 
@@ -57,6 +57,10 @@ function getAiClient(): GoogleGenAI | null {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
 
   app.get('/api/auth/status', (_req: Request, res: Response) => {
     res.json({ configured: true });
@@ -188,6 +192,7 @@ async function startServer() {
         userId: worker.userId,
         workerType: worker.workerType,
         workerId: worker.workerId,
+        name: worker.displayName,
         displayName: worker.displayName,
       },
     });
@@ -214,7 +219,7 @@ async function startServer() {
       res.status(403).json({ error: 'শুধুমাত্র সুপার অ্যাডমিন বা ম্যানেজার স্টাফ/ড্রাইভারের লগইন আইডি ও পাসওয়ার্ড সেট করতে পারবেন।' });
       return;
     }
-    const { workerType, workerId, displayName, userId, password, active } = req.body ?? {};
+    const { workerType, workerId, name, displayName, userId, password, active } = req.body ?? {};
     if (workerType !== 'staff' && workerType !== 'van_driver') {
       res.status(400).json({ error: 'workerType অবশ্যই staff অথবা van_driver হতে হবে।' });
       return;
@@ -228,10 +233,17 @@ async function startServer() {
       return;
     }
 
+    const resolvedName =
+      typeof name === 'string' && name.trim()
+        ? name
+        : typeof displayName === 'string'
+          ? displayName
+          : '';
+
     const result = upsertWorkerAccount({
       workerType,
       workerId: workerId.trim(),
-      displayName: typeof displayName === 'string' ? displayName : '',
+      displayName: resolvedName,
       userId,
       password: typeof password === 'string' ? password : undefined,
       active: typeof active === 'boolean' ? active : undefined,
@@ -243,7 +255,7 @@ async function startServer() {
       return;
     }
 
-    res.json({ ok: true, accounts: result.accounts });
+    res.json({ ok: true, account: result.account, accounts: result.accounts });
   });
 
   app.post('/api/ai/scan-invoice', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
