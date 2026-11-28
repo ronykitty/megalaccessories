@@ -320,6 +320,27 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                   onClick={() =>
                     setBlankConfig((prev) => ({
                       ...prev,
+                      showBranding: false,
+                      showContact: false,
+                      showOrderMeta: true,
+                      showCustomerInfo: true,
+                      showItems: true,
+                      showRatesTotals: true,
+                      showTransport: true,
+                      showSeal: false,
+                      showQr: false,
+                      showSignatures: true,
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded bg-amber-100 border border-amber-300 text-amber-950 font-semibold hover:bg-amber-200"
+                >
+                  নাম ও নাম্বার ছাড়া প্রিন্ট
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlankConfig((prev) => ({
+                      ...prev,
                       showBranding: true,
                       showContact: true,
                       showOrderMeta: false,
@@ -1051,7 +1072,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
                   </div>
                   <div className="text-right">
                     <div className="border-t border-slate-500 pt-1.5 w-52 ml-auto font-semibold">
-                      ম্যানেজার স্বাক্ষর ({settings.shopNameBn})
+                      ম্যানেজার স্বাক্ষর{blankConfig.showBranding ? ` (${settings.shopNameBn})` : ''}
                     </div>
                   </div>
                 </div>
