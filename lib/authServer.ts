@@ -85,36 +85,84 @@ export function defaultPermissionsForRole(
   };
 }
 
-export const accountsStore: Map<string, AccountRecord> = new Map([
-  [
-    SUPER_ADMIN_EMAIL,
-    {
-      email: SUPER_ADMIN_EMAIL,
-      name: 'Burhan Uddin Rony (Owner)',
-      role: 'super_admin',
-      passHash: {
-        salt: 'mgl_owner_2026_salt_9f3a',
-        hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
-      },
-      active: true,
-      permissions: defaultPermissionsForRole('super_admin'),
+const ERP_ACCOUNTS_FILE = path.resolve(process.cwd(), '.megal-erp-accounts.json');
+
+const SEED_ACCOUNTS: AccountRecord[] = [
+  {
+    email: SUPER_ADMIN_EMAIL,
+    name: 'Burhan Uddin Rony (Owner)',
+    role: 'super_admin',
+    passHash: {
+      salt: 'mgl_owner_2026_salt_9f3a',
+      hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
     },
-  ],
-  [
-    DEFAULT_MANAGER_EMAIL,
-    {
-      email: DEFAULT_MANAGER_EMAIL,
-      name: 'Atiqur Rahman (Manager)',
-      role: 'manager',
-      passHash: {
-        salt: 'mgl_mgr_2026_salt_4c8b',
-        hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
-      },
-      active: true,
-      permissions: defaultPermissionsForRole('manager'),
+    active: true,
+    permissions: defaultPermissionsForRole('super_admin'),
+  },
+  {
+    email: DEFAULT_MANAGER_EMAIL,
+    name: 'Atiqur Rahman (Manager)',
+    role: 'manager',
+    passHash: {
+      salt: 'mgl_mgr_2026_salt_4c8b',
+      hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
     },
-  ],
-]);
+    active: true,
+    permissions: defaultPermissionsForRole('manager'),
+  },
+];
+
+function loadAccountsStore(): Map<string, AccountRecord> {
+  const map = new Map<string, AccountRecord>();
+  for (const seed of SEED_ACCOUNTS) {
+    map.set(seed.email, seed);
+  }
+  try {
+    if (fs.existsSync(ERP_ACCOUNTS_FILE)) {
+      const raw = fs.readFileSync(ERP_ACCOUNTS_FILE, 'utf8');
+      const arr = JSON.parse(raw) as AccountRecord[];
+      if (Array.isArray(arr) && arr.length > 0) {
+        map.clear();
+        for (const rec of arr) {
+          if (rec && typeof rec.email === 'string' && rec.email.includes('@')) {
+            const clean = rec.email.trim().toLowerCase();
+            map.set(clean, {
+              ...rec,
+              email: clean,
+              active: clean === SUPER_ADMIN_EMAIL ? true : Boolean(rec.active),
+              role: clean === SUPER_ADMIN_EMAIL ? 'super_admin' : rec.role,
+              permissions:
+                clean === SUPER_ADMIN_EMAIL
+                  ? defaultPermissionsForRole('super_admin')
+                  : rec.permissions ?? defaultPermissionsForRole(rec.role),
+            });
+          }
+        }
+        // Always ensure super_admin exists
+        if (!map.has(SUPER_ADMIN_EMAIL)) {
+          map.set(SUPER_ADMIN_EMAIL, SEED_ACCOUNTS[0]);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load ERP accounts store:', err);
+  }
+  return map;
+}
+
+export function saveAccountsStore(): void {
+  try {
+    fs.writeFileSync(
+      ERP_ACCOUNTS_FILE,
+      JSON.stringify(Array.from(accountsStore.values()), null, 2),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+  } catch (err) {
+    console.error('Failed to save ERP accounts store:', err);
+  }
+}
+
+export const accountsStore: Map<string, AccountRecord> = loadAccountsStore();
 
 export function hashPasscode(passcode: string): StoredHash {
   const salt = crypto.randomBytes(16).toString('hex');

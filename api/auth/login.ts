@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SUPER_ADMIN_EMAIL = 'burhanuddinrony@gmail.com';
 const DEFAULT_MANAGER_EMAIL = 'atiqurrahman1913@gmail.com';
 
@@ -9,14 +9,47 @@ interface StoredHash {
   hash: string;
 }
 
+interface UserPermissions {
+  canDelete: boolean;
+  canViewReports: boolean;
+  canManageSettings: boolean;
+  canRestoreDeleted: boolean;
+  canManageUsers: boolean;
+}
+
 interface AccountSeed {
   email: string;
   name: string;
   role: 'super_admin' | 'manager' | 'staff';
   passHash: StoredHash;
+  permissions: UserPermissions;
 }
 
-const ACCOUNTS: Record<string, AccountSeed> = {
+const DEFAULT_PERMS: Record<'super_admin' | 'manager' | 'staff', UserPermissions> = {
+  super_admin: {
+    canDelete: true,
+    canViewReports: true,
+    canManageSettings: true,
+    canRestoreDeleted: true,
+    canManageUsers: true,
+  },
+  manager: {
+    canDelete: true,
+    canViewReports: true,
+    canManageSettings: false,
+    canRestoreDeleted: false,
+    canManageUsers: false,
+  },
+  staff: {
+    canDelete: false,
+    canViewReports: false,
+    canManageSettings: false,
+    canRestoreDeleted: false,
+    canManageUsers: false,
+  },
+};
+
+const SEED_ACCOUNTS: Record<string, AccountSeed> = {
   [SUPER_ADMIN_EMAIL]: {
     email: SUPER_ADMIN_EMAIL,
     name: 'Burhan Uddin Rony (Owner)',
@@ -25,6 +58,7 @@ const ACCOUNTS: Record<string, AccountSeed> = {
       salt: 'mgl_owner_2026_salt_9f3a',
       hash: 'c3439bf38276f05e3f3b9bd8f9f52856257c510c25da053753cc434c59e310640c09827e7c17433d9acc9310bd4cc99ba48b5f683aaf169264b438e96f458a30',
     },
+    permissions: DEFAULT_PERMS.super_admin,
   },
   [DEFAULT_MANAGER_EMAIL]: {
     email: DEFAULT_MANAGER_EMAIL,
@@ -34,6 +68,7 @@ const ACCOUNTS: Record<string, AccountSeed> = {
       salt: 'mgl_mgr_2026_salt_4c8b',
       hash: 'ab2eb1be4644ae2b879a31c3e34f5c7d214350831e33ee310d555f50ba9f66680d4db9ec7107992f137a37fcd6e02afecbae38c6f59b3ef50f69d22c0717d726',
     },
+    permissions: DEFAULT_PERMS.manager,
   },
 };
 
@@ -44,14 +79,18 @@ function verifyPasscodeHash(passcode: string, stored: StoredHash): boolean {
   return crypto.timingSafeEqual(derived, target);
 }
 
-function signToken(payload: {
-  email: string;
-  role: 'super_admin' | 'manager' | 'staff';
-  name: string;
-  exp: number;
-}): string {
+function signToken(
+  payload: {
+    email: string;
+    role: 'super_admin' | 'manager' | 'staff';
+    name: string;
+    permissions: UserPermissions;
+    exp: number;
+  },
+  secret: string
+): string {
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(data).digest('base64url');
   return `${data}.${sig}`;
 }
 
@@ -65,12 +104,14 @@ interface VercelRes {
   json: (body: unknown) => void;
 }
 
-export default function handler(req: VercelReq, res: VercelRes) {
+export default async function handler(req: VercelReq, res: VercelRes) {
   try {
     if (req.method !== 'POST') {
       res.status(405).json({ error: 'Method not allowed' });
       return;
     }
+
+    const secret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
     let parsedBody: Record<string, unknown> = {};
     if (typeof req.body === 'string') {
@@ -97,49 +138,86 @@ export default function handler(req: VercelReq, res: VercelRes) {
 
     const cleanEmail = email.trim().toLowerCase();
     const input = passcode.trim();
-    const record = ACCOUNTS[cleanEmail];
 
-    if (!record || !verifyPasscodeHash(input, record.passHash)) {
+    let resolved: {
+      email: string;
+      name: string;
+      role: 'super_admin' | 'manager' | 'staff';
+      passHash: StoredHash;
+      active: boolean;
+      permissions: UserPermissions;
+    } | null = null;
+
+    const supaUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+    const serviceKey = (
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_SECRET_KEY ||
+      ''
+    ).trim();
+
+    let dbHasRows = false;
+    if (supaUrl && serviceKey) {
+      const supabase = createClient(supaUrl, serviceKey, { auth: { persistSession: false } });
+      const { data: row, error: rowErr } = await supabase
+        .from('erp_accounts')
+        .select('email, name, role, pass_salt, pass_hash, active, permissions')
+        .eq('email', cleanEmail)
+        .maybeSingle();
+
+      if (!rowErr && row) {
+        dbHasRows = true;
+        const r: 'super_admin' | 'manager' | 'staff' =
+          row.role === 'super_admin' || row.role === 'manager' || row.role === 'staff'
+            ? row.role
+            : 'staff';
+        resolved = {
+          email: row.email,
+          name: row.name || row.email,
+          role: cleanEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : r,
+          passHash: { salt: row.pass_salt, hash: row.pass_hash },
+          active: cleanEmail === SUPER_ADMIN_EMAIL ? true : Boolean(row.active),
+          permissions:
+            cleanEmail === SUPER_ADMIN_EMAIL
+              ? DEFAULT_PERMS.super_admin
+              : ((row.permissions as UserPermissions) ?? DEFAULT_PERMS[r]),
+        };
+      } else if (!rowErr) {
+        const { count } = await supabase
+          .from('erp_accounts')
+          .select('email', { count: 'exact', head: true });
+        dbHasRows = (count ?? 0) > 0;
+      }
+    }
+
+    // Fallback to seed accounts if DB isn't seeded yet, or always allow Super Admin seed fallback
+    if (!resolved) {
+      const seed = SEED_ACCOUNTS[cleanEmail];
+      if (seed && (!dbHasRows || cleanEmail === SUPER_ADMIN_EMAIL)) {
+        resolved = { ...seed, active: true };
+      }
+    }
+
+    if (!resolved || !resolved.active || !verifyPasscodeHash(input, resolved.passHash)) {
       res.status(401).json({ error: 'ভুল ইমেইল অথবা পাসওয়ার্ড। অনুগ্রহ করে আবার চেষ্টা করুন।' });
       return;
     }
 
-    const permissions =
-      record.role === 'super_admin'
-        ? {
-            canDelete: true,
-            canViewReports: true,
-            canManageSettings: true,
-            canRestoreDeleted: true,
-            canManageUsers: true,
-          }
-        : record.role === 'manager'
-          ? {
-              canDelete: true,
-              canViewReports: true,
-              canManageSettings: false,
-              canRestoreDeleted: false,
-              canManageUsers: false,
-            }
-          : {
-              canDelete: false,
-              canViewReports: false,
-              canManageSettings: false,
-              canRestoreDeleted: false,
-              canManageUsers: false,
-            };
-
     const user = {
-      email: record.email,
-      role: record.role,
-      name: record.name,
-      permissions,
+      email: resolved.email,
+      role: resolved.role,
+      name: resolved.name,
+      permissions: resolved.permissions,
       exp: Date.now() + 12 * 60 * 60 * 1000,
     };
 
     res.status(200).json({
-      token: signToken(user),
-      user: { email: user.email, role: user.role, name: user.name, permissions },
+      token: signToken(user, secret),
+      user: {
+        email: user.email,
+        role: user.role,
+        name: user.name,
+        permissions: user.permissions,
+      },
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Login error';

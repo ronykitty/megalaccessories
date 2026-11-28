@@ -81,7 +81,8 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [accPass, setAccPass] = useState('');
   const [accActive, setAccActive] = useState(true);
   const [accPerms, setAccPerms] = useState<UserPermissions>(DEFAULT_PERMS_BY_ROLE.manager);
-  const [accMsg, setAccMsg] = useState('');
+  const [accMsg, setAccMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
 
   // Supabase Setup & Diagnostics
   const [sqlCopied, setSqlCopied] = useState(false);
@@ -116,31 +117,113 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     setTimeout(() => setSavedMsg(''), 2500);
   };
 
+  const resetNewUserForm = () => {
+    setAccEmail('');
+    setAccName('');
+    setAccRole('staff');
+    setAccPass('');
+    setAccActive(true);
+    setAccPerms(DEFAULT_PERMS_BY_ROLE.staff);
+    setAccMsg(null);
+  };
+
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAccMsg('');
-    const res = await fetch('/api/auth/manage-account', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${authToken ?? ''}`,
-      },
-      body: JSON.stringify({
-        email: accEmail.trim(),
-        name: accName.trim(),
-        role: accRole,
-        passcode: accPass.trim() || undefined,
-        active: accActive,
-        permissions: accPerms,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      if (Array.isArray(data.accounts)) setAccounts(data.accounts);
-      setAccPass('');
-      setAccMsg(`${accEmail.trim()} অ্যাকাউন্ট ও পারমিশন সফলভাবে আপডেট হয়েছে।`);
-    } else {
-      setAccMsg(data.error ?? 'আপডেট করা যায়নি।');
+    setAccMsg(null);
+    try {
+      const res = await fetch('/api/auth/manage-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken ?? ''}`,
+        },
+        body: JSON.stringify({
+          email: accEmail.trim(),
+          name: accName.trim(),
+          role: accRole,
+          passcode: accPass.trim() || undefined,
+          active: accActive,
+          permissions: accPerms,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (Array.isArray(data.accounts)) setAccounts(data.accounts);
+        setAccPass('');
+        setAccMsg({
+          ok: true,
+          text: `${accEmail.trim()} অ্যাকাউন্ট ও পারমিশন সফলভাবে সেভ/আপডেট হয়েছে।`,
+        });
+      } else {
+        setAccMsg({ ok: false, text: data.error ?? 'আপডেট করা যায়নি।' });
+      }
+    } catch {
+      setAccMsg({ ok: false, text: 'সার্ভারের সাথে সংযোগ পাওয়া যায়নি।' });
+    }
+  };
+
+  const handleToggleAccountActive = async (target: TeamAccessMember) => {
+    setAccMsg(null);
+    const nextActive = !target.active;
+    try {
+      const res = await fetch('/api/auth/manage-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken ?? ''}`,
+        },
+        body: JSON.stringify({
+          email: target.email,
+          name: target.name,
+          role: target.role,
+          active: nextActive,
+          permissions: target.permissions,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (Array.isArray(data.accounts)) setAccounts(data.accounts);
+        setAccMsg({
+          ok: true,
+          text: nextActive
+            ? `${target.email}-এর এক্সেস পুনরায় চালু করা হয়েছে।`
+            : `${target.email}-এর এক্সেস বাতিল/বন্ধ করা হয়েছে।`,
+        });
+      } else {
+        setAccMsg({ ok: false, text: data.error ?? 'পরিবর্তন করা যায়নি।' });
+      }
+    } catch {
+      setAccMsg({ ok: false, text: 'সার্ভারের সাথে সংযোগ পাওয়া যায়নি।' });
+    }
+  };
+
+  const handleDeleteAccount = async (email: string) => {
+    setAccMsg(null);
+    try {
+      const res = await fetch('/api/auth/manage-account', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken ?? ''}`,
+        },
+        body: JSON.stringify({
+          action: 'delete',
+          email,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (Array.isArray(data.accounts)) setAccounts(data.accounts);
+        setConfirmDeleteEmail(null);
+        if (accEmail.trim().toLowerCase() === email.toLowerCase()) {
+          resetNewUserForm();
+        }
+        setAccMsg({ ok: true, text: `${email}-এর এক্সেস তালিকা থেকে স্থায়ীভাবে বাতিল করা হয়েছে।` });
+      } else {
+        setAccMsg({ ok: false, text: data.error ?? 'মুছে ফেলা যায়নি।' });
+      }
+    } catch {
+      setAccMsg({ ok: false, text: 'সার্ভারের সাথে সংযোগ পাওয়া যায়নি।' });
     }
   };
 
@@ -237,19 +320,34 @@ export const SettingsDiagnosticsTab: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Team User Access & Granular Permissions Management */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4 text-xs">
-            <div className="border-b border-slate-200 pb-3">
-              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-blue-900" />
-                ইউজার রোল, পাসকোড ও কাস্টম পারমিশন ম্যানেজমেন্ট
-              </h2>
-              <p className="text-slate-500 mt-0.5">
-                নতুন অ্যাকাউন্ট তৈরি বা বিদ্যমান অ্যাকাউন্টে ডিলিট, রিপোর্ট, রিস্টোর ও সেটিংস পারমিশন নির্ধারণ করুন।
-              </p>
+            <div className="border-b border-slate-200 pb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-blue-900" />
+                  ইউজার রোল, পাসকোড ও এক্সেস ম্যানেজমেন্ট
+                </h2>
+                <p className="text-slate-500 mt-0.5">
+                  নতুন যেকোনো ইমেইলে এক্সেস দিন অথবা বিদ্যমান অ্যাকাউন্টের এক্সেস বাতিল/আপডেট করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={resetNewUserForm}
+                className="h-8 px-3 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-lg font-semibold"
+              >
+                + নতুন ইউজার যোগ করুন
+              </button>
             </div>
 
             {accMsg && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-medium">
-                {accMsg}
+              <div
+                className={`p-3 rounded-lg font-medium border ${
+                  accMsg.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-900'
+                }`}
+              >
+                {accMsg.text}
               </div>
             )}
 
@@ -260,6 +358,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   <input
                     type="email"
                     required
+                    placeholder="example@gmail.com"
                     value={accEmail}
                     onChange={(e) => setAccEmail(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
@@ -270,6 +369,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   <input
                     type="text"
                     required
+                    placeholder="ইউজারের পুরো নাম"
                     value={accName}
                     onChange={(e) => setAccName(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg"
@@ -296,11 +396,11 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 </div>
                 <div>
                   <label className="font-medium text-slate-700 block mb-1">
-                    নতুন পাসকোড (কমপক্ষে ৪ অক্ষর)
+                    পাসকোড (কমপক্ষে ৪ অক্ষর)
                   </label>
                   <input
                     type="password"
-                    placeholder="পরিবর্তন করলে লিখুন"
+                    placeholder="নতুন বা পরিবর্তন করলে লিখুন"
                     value={accPass}
                     onChange={(e) => setAccPass(e.target.value)}
                     className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
@@ -362,6 +462,16 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     />
                     <span>সেটিংস ও পূর্বের হিসাব পরিবর্তন</span>
                   </label>
+                  <label className="flex items-center gap-2 cursor-pointer sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={accPerms.canManageUsers}
+                      onChange={(e) =>
+                        setAccPerms({ ...accPerms, canManageUsers: e.target.checked })
+                      }
+                    />
+                    <span>নতুন ইউজার/স্টাফ পোর্টাল এক্সেস দিতে ও বাতিল করতে পারবে</span>
+                  </label>
                 </div>
               </div>
 
@@ -375,42 +485,91 @@ export const SettingsDiagnosticsTab: React.FC = () => {
 
             <div className="pt-4 border-t border-slate-200 space-y-2">
               <h3 className="font-bold text-slate-800">বর্তমান অনুমোদিত ইমেইল তালিকা</h3>
-              {accounts.map((a) => (
-                <div
-                  key={a.email}
-                  className="p-2.5 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div>
-                    <span className="font-semibold text-slate-900 block">{a.name}</span>
-                    <span className="font-mono text-[11px] text-slate-500">{a.email}</span>
+              {accounts.map((a) => {
+                const isOwner = a.email.toLowerCase() === 'burhanuddinrony@gmail.com';
+                return (
+                  <div
+                    key={a.email}
+                    className={`p-3 border rounded-lg flex flex-wrap items-center justify-between gap-2 ${
+                      a.active ? 'border-slate-200 bg-white' : 'border-rose-200 bg-rose-50/40'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-slate-900">{a.name}</span>
+                        <span
+                          className={`text-[10px] font-bold ${
+                            a.active ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {a.active ? '● সক্রিয়' : '● এক্সেস বাতিল'}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-500">{a.email}</span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-[11px] font-semibold">
+                        {a.role}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccEmail(a.email);
+                          setAccName(a.name);
+                          setAccRole(a.role);
+                          setAccActive(a.active);
+                          setAccPass('');
+                          setAccPerms(a.permissions ?? DEFAULT_PERMS_BY_ROLE[a.role]);
+                        }}
+                        className="px-2.5 py-1 border border-slate-300 rounded-md text-blue-900 hover:bg-slate-50 font-semibold"
+                      >
+                        এডিট
+                      </button>
+                      {!isOwner && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAccountActive(a)}
+                            className={`px-2.5 py-1 border rounded-md font-semibold ${
+                              a.active
+                                ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                                : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'
+                            }`}
+                          >
+                            {a.active ? 'এক্সেস বন্ধ করুন' : 'চালু করুন'}
+                          </button>
+                          {confirmDeleteEmail === a.email ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAccount(a.email)}
+                                className="px-2 py-1 bg-rose-700 text-white rounded-md font-semibold"
+                              >
+                                নিশ্চিত মুছুন
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteEmail(null)}
+                                className="px-2 py-1 border border-slate-300 rounded-md"
+                              >
+                                না
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteEmail(a.email)}
+                              className="px-2.5 py-1 border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-md font-semibold"
+                            >
+                              বাতিল/মুছুন
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-[11px] font-semibold">
-                      {a.role}
-                    </span>
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        a.hasPasscode ? 'text-emerald-700' : 'text-amber-700'
-                      }`}
-                    >
-                      {a.hasPasscode ? 'পাসকোড সেট আছে' : 'পাসকোড সেট নেই'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccEmail(a.email);
-                        setAccName(a.name);
-                        setAccRole(a.role);
-                        setAccActive(a.active);
-                        setAccPerms(a.permissions ?? DEFAULT_PERMS_BY_ROLE[a.role]);
-                      }}
-                      className="text-blue-900 hover:underline font-medium"
-                    >
-                      সিলেক্ট
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

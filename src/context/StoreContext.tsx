@@ -443,6 +443,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [initialAdminSession.token]);
 
   useEffect(() => {
+    const hasEnv = Boolean(
+      (import.meta.env.VITE_SUPABASE_URL ?? '').trim() &&
+        (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim()
+    );
+    if (hasEnv || (state.settings.supabaseUrl.trim() && state.settings.supabaseAnonKey.trim())) {
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/public-config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { supabaseUrl?: string; supabaseAnonKey?: string } | null) => {
+        if (cancelled || !data?.supabaseUrl || !data?.supabaseAnonKey) return;
+        setState((prev) => {
+          if (prev.settings.supabaseUrl.trim() && prev.settings.supabaseAnonKey.trim()) {
+            return prev;
+          }
+          return {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              supabaseUrl: prev.settings.supabaseUrl.trim() || data.supabaseUrl || '',
+              supabaseAnonKey: prev.settings.supabaseAnonKey.trim() || data.supabaseAnonKey || '',
+            },
+          };
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
     if (!client) {
       setSupabaseStatus('not_configured');

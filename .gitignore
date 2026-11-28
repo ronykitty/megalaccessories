@@ -8,3 +8,4 @@ coverage/
 !.env.example
 .megal-worker-auth.json
 .megal-session-secret
+.megal-erp-accounts.json

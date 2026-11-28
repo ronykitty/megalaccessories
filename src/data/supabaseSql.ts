@@ -391,6 +391,33 @@ CREATE TABLE IF NOT EXISTS public.deleted_records (
   deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 7. Staff & Van Driver Portal Auth (Server-only via service_role; never exposed to anon)
+CREATE TABLE IF NOT EXISTS public.worker_accounts (
+  user_id TEXT PRIMARY KEY,
+  worker_type TEXT NOT NULL CHECK (worker_type IN ('staff', 'van_driver')),
+  worker_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  pass_salt TEXT NOT NULL,
+  pass_hash TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT NOT NULL DEFAULT 'admin',
+  UNIQUE (worker_type, worker_id)
+);
+
+-- 8. ERP Admin / Manager / Staff Accounts (Server-only via service_role; never exposed to anon)
+CREATE TABLE IF NOT EXISTS public.erp_accounts (
+  email TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL CHECK (role IN ('super_admin', 'manager', 'staff')),
+  pass_salt TEXT NOT NULL,
+  pass_hash TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT true,
+  permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT NOT NULL DEFAULT 'super_admin'
+);
+
 -- Safe Column Upgrades for Existing Databases
 ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS bank_name TEXT DEFAULT '';
 ALTER TABLE public.baki_transactions ADD COLUMN IF NOT EXISTS sender_number TEXT DEFAULT '';
@@ -459,6 +486,8 @@ ALTER TABLE public.production_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.return_damages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.making_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.deleted_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.worker_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.erp_accounts ENABLE ROW LEVEL SECURITY;
 
 -- Idempotent RLS Policies (Fixes ERROR 42710 & Permission Denied across anon/authenticated)
 DROP POLICY IF EXISTS "Public read active products" ON public.products;
@@ -538,6 +567,10 @@ CREATE POLICY "ERP full access deleted_records" ON public.deleted_records FOR AL
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;
+
+-- Lock down worker_accounts & erp_accounts so password hashes are strictly server-side (service_role only)
+REVOKE ALL ON public.worker_accounts FROM anon, authenticated;
+REVOKE ALL ON public.erp_accounts FROM anon, authenticated;
 
 -- Atomic RPC: Place Order
 CREATE OR REPLACE FUNCTION public.place_order_atomic(

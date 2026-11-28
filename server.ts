@@ -13,6 +13,7 @@ import {
   extractBearerWorker,
   hashPasscode,
   listWorkerAccounts,
+  saveAccountsStore,
   SUPER_ADMIN_EMAIL,
   upsertWorkerAccount,
   type SessionPayload,
@@ -62,6 +63,17 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/public-config', (_req: Request, res: Response) => {
+    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+    const supabaseAnonKey = (
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      ''
+    ).trim();
+    res.json({ supabaseUrl, supabaseAnonKey });
+  });
+
   app.get('/api/auth/status', (_req: Request, res: Response) => {
     res.json({ configured: true });
   });
@@ -102,17 +114,43 @@ async function startServer() {
       res.status(403).json({ error: 'শুধুমাত্র মূল অ্যাডমিন (burhanuddinrony@gmail.com) ইউজার এক্সেস পরিবর্তন করতে পারবেন।' });
       return;
     }
-    const { email, name, role, passcode, active, permissions } = req.body ?? {};
+    const { action, email, name, role, passcode, active, permissions } = req.body ?? {};
     if (typeof email !== 'string' || !email.includes('@')) {
       res.status(400).json({ error: 'সঠিক ইমেইল দিন।' });
       return;
     }
     const cleanEmail = email.trim().toLowerCase();
+
+    if (action === 'delete') {
+      if (cleanEmail === SUPER_ADMIN_EMAIL) {
+        res.status(400).json({ error: 'মূল সুপার অ্যাডমিন অ্যাকাউন্ট মুছে ফেলা যাবে না।' });
+        return;
+      }
+      accountsStore.delete(cleanEmail);
+      saveAccountsStore();
+      res.json({
+        ok: true,
+        accounts: Array.from(accountsStore.values()).map((a) => ({
+          email: a.email,
+          name: a.name,
+          role: a.role,
+          active: a.active,
+          permissions: a.permissions,
+          hasPasscode: Boolean(a.passHash),
+        })),
+      });
+      return;
+    }
+
     const existing = accountsStore.get(cleanEmail);
     const validRole = role === 'super_admin' || role === 'manager' || role === 'staff' ? role : 'staff';
 
     let nextHash = existing?.passHash ?? null;
-    if (typeof passcode === 'string' && passcode.trim().length >= 4) {
+    if (typeof passcode === 'string' && passcode.trim().length > 0) {
+      if (passcode.trim().length < 4) {
+        res.status(400).json({ error: 'পাসকোড কমপক্ষে ৪ অক্ষরের হতে হবে।' });
+        return;
+      }
       nextHash = hashPasscode(passcode.trim());
     }
 
@@ -152,9 +190,10 @@ async function startServer() {
       name: typeof name === 'string' && name.trim() ? name.trim() : existing?.name ?? cleanEmail.split('@')[0],
       role: cleanEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : validRole,
       passHash: nextHash,
-      active: typeof active === 'boolean' ? active : true,
+      active: cleanEmail === SUPER_ADMIN_EMAIL ? true : (typeof active === 'boolean' ? active : (existing?.active ?? true)),
       permissions: nextPermissions,
     });
+    saveAccountsStore();
 
     res.json({
       ok: true,
