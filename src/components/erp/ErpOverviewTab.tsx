@@ -125,7 +125,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     });
 
     staffLedger
-      .filter((e) => e.type !== 'load_unload')
+      .filter((e) => e.type === 'advance' || e.type === 'salary_paid')
       .forEach((e) => {
         cashOut += e.amount;
       });
@@ -157,6 +157,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         return t >= startMs && t <= endMs;
       });
       const salesRevenue = validOrders.reduce((s, o) => s + o.netTotal, 0);
+      const salesPaid = validOrders.reduce((s, o) => s + o.paidAmount, 0);
       const bakiCollected = bakiTransactions
         .filter((b) => {
           const t = new Date(`${b.date}T12:00:00`).getTime();
@@ -172,7 +173,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
         })
         .reduce((s, p) => s + p.amount, 0);
 
-      const totalIncome = salesRevenue + bakiCollected + makingCollected;
+      const totalIncome = salesPaid + bakiCollected + makingCollected;
 
       const rawMaterialPaid = rawMaterials
         .filter((r) => {
@@ -183,7 +184,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
 
       const staffOutflow = staffLedger
         .filter((e) => {
-          if (e.type === 'load_unload') return false;
+          if (e.type !== 'advance' && e.type !== 'salary_paid') return false;
           const t = new Date(`${e.date}T12:00:00`).getTime();
           return t >= startMs && t <= endMs;
         })
@@ -213,6 +214,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       const totalExpense = rawMaterialPaid + staffOutflow + vanWages + loadUnloadPaid + generalExp;
       return {
         salesRevenue,
+        salesPaid,
         bakiCollected,
         makingCollected,
         totalIncome,
@@ -601,7 +603,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <span className="text-slate-500 block">মোট আয় (বিক্রয়+আদায়+মেকিং)</span>
+                  <span className="text-slate-500 block">নগদ/ব্যাংক আয় (জমা+আদায়)</span>
                   <span className="text-base font-bold font-mono tabular-nums text-emerald-700">
                     +{formatBDT(card.data.totalIncome)}
                   </span>
@@ -613,15 +615,23 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
                   </span>
                 </div>
               </div>
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-600 font-medium">নিট ব্যালেন্স</span>
-                <span
-                  className={`font-mono font-bold tabular-nums ${
-                    card.data.netBalance >= 0 ? 'text-blue-950' : 'text-rose-700'
-                  }`}
-                >
-                  {formatBDT(card.data.netBalance)}
-                </span>
+              <div className="pt-2 border-t border-slate-100 space-y-1 text-xs">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span>মোট বিক্রয় বিল (বাকি সহ)</span>
+                  <span className="font-mono font-semibold text-slate-700">
+                    {formatBDT(card.data.salesRevenue)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600 font-medium">নিট নগদ ব্যালেন্স</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      card.data.netBalance >= 0 ? 'text-blue-950' : 'text-rose-700'
+                    }`}
+                  >
+                    {formatBDT(card.data.netBalance)}
+                  </span>
+                </div>
               </div>
             </div>
           ))}

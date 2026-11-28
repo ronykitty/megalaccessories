@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_SETTINGS,
   INITIAL_AUDIT_LOGS,
@@ -286,7 +286,14 @@ interface StoreContextValue extends PersistedState {
   updateVanDriver: (id: string, patch: Partial<VanDriver>) => void;
   recordVanDelivery: (input: Omit<VanDeliveryLog, 'id' | 'recordedBy' | 'createdAt'>) => void;
   addBankLoan: (loan: Omit<BankLoan, 'id'>) => void;
-  recordLoanPayment: (loanId: string, amount: number, date: string, note: string) => void;
+  recordLoanPayment: (
+    loanId: string,
+    amount: number,
+    date: string,
+    note: string,
+    paymentMethod?: PaymentMethod,
+    bankName?: string
+  ) => void;
 
   // Load/Unload, Production, Return/Damage & Making Orders
   addLoadUnloadEntry: (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
@@ -324,7 +331,13 @@ interface StoreContextValue extends PersistedState {
   restoreDeletedRecord: (deletedId: string) => boolean;
 
   addSupplier: (supplier: Omit<Supplier, 'id'>) => void;
-  recordSupplierPayment: (supplierId: string, amount: number, note?: string) => void;
+  recordSupplierPayment: (
+    supplierId: string,
+    amount: number,
+    note?: string,
+    paymentMethod?: PaymentMethod,
+    bankName?: string
+  ) => void;
   addExpense: (expense: Omit<Expense, 'id' | 'recordedBy'>) => void;
   addCoupon: (coupon: Omit<Coupon, 'id'>) => void;
   toggleCoupon: (id: string) => void;
@@ -336,6 +349,8 @@ interface StoreContextValue extends PersistedState {
   resetAllData: () => void;
   supabaseStatus: 'checking' | 'connected' | 'tables_missing' | 'not_configured';
   pushCatalogToSupabase: () => Promise<{ ok: boolean; message: string }>;
+  syncAllDataToSupabase: () => Promise<{ ok: boolean; message: string }>;
+  pullAllDataFromSupabase: () => Promise<{ ok: boolean; message: string }>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -359,6 +374,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   });
 
+  const hadLocalStorageOnBoot = useRef<boolean>(Boolean(localStorage.getItem(STORAGE_KEY)));
+  const cloudHydratedRef = useRef<boolean>(false);
+
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [supabaseStatus, setSupabaseStatus] = useState<
@@ -378,10 +396,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (cancelled) return;
         if (!error) {
           setSupabaseStatus('connected');
+          // On fresh device with empty localStorage, try loading cloud snapshot automatically
+          if (!hadLocalStorageOnBoot.current && !cloudHydratedRef.current) {
+            cloudHydratedRef.current = true;
+            const { data: snap } = await client
+              .from('app_settings')
+              .select('config')
+              .eq('id', 'erp_cloud_snapshot_v1')
+              .maybeSingle();
+            if (!cancelled && snap?.config && typeof snap.config === 'object') {
+              const cfg = snap.config as Partial<PersistedState>;
+              if (Array.isArray(cfg.products) && Array.isArray(cfg.orders)) {
+                setState((prev) => ({
+                  ...prev,
+                  ...cfg,
+                  settings: { ...prev.settings, ...(cfg.settings ?? {}) },
+                }));
+              }
+            }
+          }
         } else if (error.code === 'PGRST205' || error.message.includes('schema cache')) {
           setSupabaseStatus('tables_missing');
         } else {
-          setSupabaseStatus('connected');
+          setSupabaseStatus('not_configured');
         }
       } catch {
         if (!cancelled) setSupabaseStatus('not_configured');
@@ -399,6 +436,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // ignore quota errors
     }
   }, [state]);
+
+  // Debounced auto-sync of ERP snapshot to Supabase when connected & authenticated
+  useEffect(() => {
+    if (supabaseStatus !== 'connected' || !authToken) return;
+    const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
+    if (!client) return;
+    const timer = setTimeout(() => {
+      const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = state.settings;
+      const snapshot = { ...state, settings: safeSettings };
+      void client.from('app_settings').upsert(
+        {
+          id: 'erp_cloud_snapshot_v1',
+          config: snapshot,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [authToken, state, supabaseStatus]);
 
   useEffect(() => {
     try {
@@ -694,7 +751,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         let nextProducts = prev.products;
         let nextMovements = prev.movements;
+        let nextCustomers = prev.customers;
+        let nextBaki = prev.bakiTransactions;
         const nowIso = new Date().toISOString();
+        const cleanPhone = target.customerPhone.replace(/\s+/g, '');
+        const orderDue = Math.max(0, target.netTotal - target.paidAmount);
 
         if (shouldRestoreStock) {
           nextProducts = prev.products.map((p) => {
@@ -716,6 +777,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             createdAt: nowIso,
           }));
           nextMovements = [...restockMovements, ...prev.movements];
+          // Reverse customer's spent & Baki balance for cancelled/returned order
+          nextCustomers = prev.customers.map((c) =>
+            c.phone.replace(/\s+/g, '') === cleanPhone
+              ? {
+                  ...c,
+                  totalOrders: Math.max(0, c.totalOrders - 1),
+                  totalSpent: Math.max(0, c.totalSpent - target.netTotal),
+                  bakiBalance: Math.max(0, c.bakiBalance - orderDue),
+                }
+              : c
+          );
+          if (orderDue > 0) {
+            nextBaki = prev.bakiTransactions.filter(
+              (b) => !(b.id.startsWith('bk-ord-') && b.note.includes(target.orderCode))
+            );
+          }
         } else if (shouldDeductAgain) {
           nextProducts = prev.products.map((p) => {
             const qty = target.items
@@ -723,6 +800,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               .reduce((s, i) => s + i.qty, 0);
             return qty > 0 ? { ...p, stockQty: Math.max(0, p.stockQty - qty) } : p;
           });
+          nextCustomers = prev.customers.map((c) =>
+            c.phone.replace(/\s+/g, '') === cleanPhone
+              ? {
+                  ...c,
+                  totalOrders: c.totalOrders + 1,
+                  totalSpent: c.totalSpent + target.netTotal,
+                  bakiBalance: c.bakiBalance + orderDue,
+                }
+              : c
+          );
         }
 
         const nextOrders = prev.orders.map((o) =>
@@ -741,6 +828,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           products: nextProducts,
           orders: nextOrders,
           movements: nextMovements,
+          customers: nextCustomers,
+          bakiTransactions: nextBaki,
           auditLogs: appendAudit(
             prev.auditLogs,
             'অর্ডার স্ট্যাটাস আপডেট',
@@ -1614,6 +1703,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             summary = `${item.customerName} · মোট ৳${item.netTotal}`;
             snapshotData = item as unknown as Record<string, unknown>;
             patch.orders = prev.orders.filter((o) => o.id !== id);
+            if (item.status !== 'Cancelled' && item.status !== 'Returned') {
+              patch.products = prev.products.map((p) => {
+                const qty = item.items
+                  .filter((i) => i.productId === p.id)
+                  .reduce((s, i) => s + i.qty, 0);
+                return qty > 0 ? { ...p, stockQty: p.stockQty + qty } : p;
+              });
+              const cleanPhone = item.customerPhone.replace(/\s+/g, '');
+              const orderDue = Math.max(0, item.netTotal - item.paidAmount);
+              patch.customers = prev.customers.map((c) =>
+                c.phone.replace(/\s+/g, '') === cleanPhone
+                  ? {
+                      ...c,
+                      totalOrders: Math.max(0, c.totalOrders - 1),
+                      totalSpent: Math.max(0, c.totalSpent - item.netTotal),
+                      bakiBalance: Math.max(0, c.bakiBalance - orderDue),
+                    }
+                  : c
+              );
+              if (orderDue > 0) {
+                patch.bakiTransactions = prev.bakiTransactions.filter(
+                  (b) => !(b.id.startsWith('bk-ord-') && b.note.includes(item.orderCode))
+                );
+              }
+            }
           }
         } else if (entityType === 'expense') {
           const item = prev.expenses.find((e) => e.id === id);
@@ -1686,6 +1800,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             summary = `${item.description} · মোট ৳${item.totalAmount}`;
             snapshotData = item as unknown as Record<string, unknown>;
             patch.bakiTransactions = prev.bakiTransactions.filter((b) => b.id !== id);
+            const cleanPhone = item.customerPhone.replace(/\s+/g, '');
+            const deltaBaki =
+              item.type === 'sale_due'
+                ? -Math.max(0, item.totalAmount - item.paidAmount)
+                : item.paidAmount;
+            patch.customers = prev.customers.map((c) =>
+              c.id === item.customerId || c.phone.replace(/\s+/g, '') === cleanPhone
+                ? { ...c, bakiBalance: Math.max(0, c.bakiBalance + deltaBaki) }
+                : c
+            );
           }
         }
 
@@ -1729,7 +1853,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         if (target.entityType === 'order') {
           const obj = data as unknown as Order;
-          if (!prev.orders.some((o) => o.id === obj.id)) patch.orders = [obj, ...prev.orders];
+          if (!prev.orders.some((o) => o.id === obj.id)) {
+            patch.orders = [obj, ...prev.orders];
+            if (obj.status !== 'Cancelled' && obj.status !== 'Returned') {
+              patch.products = prev.products.map((p) => {
+                const qty = obj.items
+                  .filter((i) => i.productId === p.id)
+                  .reduce((s, i) => s + i.qty, 0);
+                return qty > 0 ? { ...p, stockQty: Math.max(0, p.stockQty - qty) } : p;
+              });
+              const cleanPhone = obj.customerPhone.replace(/\s+/g, '');
+              const orderDue = Math.max(0, obj.netTotal - obj.paidAmount);
+              patch.customers = prev.customers.map((c) =>
+                c.phone.replace(/\s+/g, '') === cleanPhone
+                  ? {
+                      ...c,
+                      totalOrders: c.totalOrders + 1,
+                      totalSpent: c.totalSpent + obj.netTotal,
+                      bakiBalance: c.bakiBalance + orderDue,
+                    }
+                  : c
+              );
+            }
+          }
         } else if (target.entityType === 'expense') {
           const obj = data as unknown as Expense;
           if (!prev.expenses.some((e) => e.id === obj.id)) patch.expenses = [obj, ...prev.expenses];
@@ -1761,8 +1907,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!prev.products.some((p) => p.id === obj.id)) patch.products = [obj, ...prev.products];
         } else if (target.entityType === 'baki_txn') {
           const obj = data as unknown as BakiTransaction;
-          if (!prev.bakiTransactions.some((b) => b.id === obj.id))
+          if (!prev.bakiTransactions.some((b) => b.id === obj.id)) {
             patch.bakiTransactions = [obj, ...prev.bakiTransactions];
+            const cleanPhone = obj.customerPhone.replace(/\s+/g, '');
+            const deltaBaki =
+              obj.type === 'sale_due'
+                ? Math.max(0, obj.totalAmount - obj.paidAmount)
+                : -obj.paidAmount;
+            patch.customers = prev.customers.map((c) =>
+              c.id === obj.customerId || c.phone.replace(/\s+/g, '') === cleanPhone
+                ? { ...c, bakiBalance: Math.max(0, c.bakiBalance + deltaBaki) }
+                : c
+            );
+          }
         }
 
         return {
@@ -1792,7 +1949,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const recordLoanPayment = useCallback(
-    (loanId: string, amount: number, date: string, note: string) => {
+    (
+      loanId: string,
+      amount: number,
+      date: string,
+      note: string,
+      paymentMethod: PaymentMethod = 'Bank',
+      bankName?: string
+    ) => {
       if (amount <= 0) return;
       setState((prev) => {
         const loan = prev.bankLoans.find((l) => l.id === loanId);
@@ -1802,9 +1966,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           category: 'ব্যাংক লোন কিস্তি',
           title: `${loan.bankName} কিস্তি পরিশোধ`,
           amount,
+          paymentMethod,
+          bankName: paymentMethod === 'Bank' ? bankName || loan.bankName : undefined,
           date,
           note,
           recordedBy: authUser?.name ?? 'Owner',
+          createdAt: new Date().toISOString(),
         };
         return {
           ...prev,
@@ -1815,7 +1982,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           auditLogs: appendAudit(
             prev.auditLogs,
             'ব্যাংক লোন কিস্তি পরিশোধ',
-            `${loan.bankName}: ৳${amount}`
+            `${loan.bankName}: ৳${amount} (${paymentMethod})`
           ),
         };
       });
@@ -1835,11 +2002,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const recordSupplierPayment = useCallback(
-    (supplierId: string, amount: number, note?: string) => {
+    (
+      supplierId: string,
+      amount: number,
+      note?: string,
+      paymentMethod: PaymentMethod = 'Cash',
+      bankName?: string
+    ) => {
       if (amount <= 0) return;
+      const nowIso = new Date().toISOString();
       setState((prev) => {
         const sup = prev.suppliers.find((s) => s.id === supplierId);
         if (!sup) return prev;
+        const exp: Expense = {
+          id: `exp-sup-${Date.now()}`,
+          category: 'সাপ্লায়ার বকেয়া পরিশোধ',
+          title: `${sup.name} — বকেয়া পরিশোধ`,
+          amount,
+          paymentMethod,
+          bankName: paymentMethod === 'Bank' ? bankName : undefined,
+          date: nowIso.slice(0, 10),
+          note: note?.trim() || 'সাপ্লায়ার পেমেন্ট',
+          recordedBy: authUser?.name ?? 'Manager',
+          createdAt: nowIso,
+        };
         return {
           ...prev,
           suppliers: prev.suppliers.map((s) =>
@@ -1851,10 +2037,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 }
               : s
           ),
+          expenses: [exp, ...prev.expenses],
           auditLogs: appendAudit(
             prev.auditLogs,
             'সাপ্লায়ার পেমেন্ট',
-            `${sup.name}-কে ৳${amount} পরিশোধ${note ? ` (${note})` : ''}`
+            `${sup.name}-কে ৳${amount} পরিশোধ (${paymentMethod})${note ? ` · ${note}` : ''}`
           ),
         };
       });
@@ -2057,6 +2244,59 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [state.products, state.settings.supabaseAnonKey, state.settings.supabaseUrl]);
 
+  const syncAllDataToSupabase = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
+    if (!client) {
+      return { ok: false, message: 'প্রথমে Supabase URL এবং Anon Key সেট করুন।' };
+    }
+    try {
+      const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = state.settings;
+      const snapshot = { ...state, settings: safeSettings };
+      const { error } = await client.from('app_settings').upsert(
+        {
+          id: 'erp_cloud_snapshot_v1',
+          config: snapshot,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+      if (error) return { ok: false, message: error.message };
+      return { ok: true, message: 'সকল ERP ডাটা ও হিসাব Supabase ক্লাউডে ব্যাকআপ/সিঙ্ক হয়েছে।' };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Cloud sync failed' };
+    }
+  }, [state]);
+
+  const pullAllDataFromSupabase = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
+    if (!client) {
+      return { ok: false, message: 'প্রথমে Supabase URL এবং Anon Key সেট করুন।' };
+    }
+    try {
+      const { data, error } = await client
+        .from('app_settings')
+        .select('config, updated_at')
+        .eq('id', 'erp_cloud_snapshot_v1')
+        .maybeSingle();
+      if (error) return { ok: false, message: error.message };
+      if (!data?.config || typeof data.config !== 'object') {
+        return { ok: false, message: 'Supabase ক্লাউডে এখনো কোনো সেভ করা ডাটা পাওয়া যায়নি।' };
+      }
+      const cfg = data.config as Partial<PersistedState>;
+      if (!Array.isArray(cfg.products) || !Array.isArray(cfg.orders)) {
+        return { ok: false, message: 'ক্লাউড ডাটা ফরম্যাট সঠিক নয়।' };
+      }
+      setState((prev) => ({
+        ...prev,
+        ...cfg,
+        settings: { ...prev.settings, ...(cfg.settings ?? {}) },
+      }));
+      return { ok: true, message: 'Supabase ক্লাউড থেকে সকল ERP ডাটা সফলভাবে লোড হয়েছে।' };
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Cloud load failed' };
+    }
+  }, [state.settings.supabaseAnonKey, state.settings.supabaseUrl]);
+
   return (
     <StoreContext.Provider
       value={{
@@ -2112,6 +2352,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         resetAllData,
         supabaseStatus,
         pushCatalogToSupabase,
+        syncAllDataToSupabase,
+        pullAllDataFromSupabase,
       }}
     >
       {children}

@@ -11,7 +11,7 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS, DIE_TYPES, MACHINE_LIST } from '../../data/seedData';
 import type { MakingOrder, PaymentMethod } from '../../types';
-import { formatBDT } from '../../utils/format';
+import { formatBDT, normalizeBdPhone, toEnDigits } from '../../utils/format';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Bank', 'bKash', 'Nagad', 'Rocket'];
 
@@ -116,8 +116,8 @@ export const ProductionMakingTab: React.FC = () => {
     });
   }, [productionLogs, todayIso]);
 
-  const goodNum = Math.max(0, Number(goodQtyInput) || 0);
-  const badNum = Math.max(0, Number(badQtyInput) || 0);
+  const goodNum = Math.max(0, Number(toEnDigits(goodQtyInput)) || 0);
+  const badNum = Math.max(0, Number(toEnDigits(badQtyInput)) || 0);
   const netGoodPreview = Math.max(0, goodNum - badNum);
 
   const showSuccess = (msg: string) => {
@@ -152,9 +152,9 @@ export const ProductionMakingTab: React.FC = () => {
     );
   };
 
-  const mkQty = Math.max(0, Number(mkQtyInput) || 0);
-  const mkRate = Math.max(0, Number(mkRateInput) || 0);
-  const mkPaid = Math.max(0, Number(mkPaidInput) || 0);
+  const mkQty = Math.max(0, Number(toEnDigits(mkQtyInput)) || 0);
+  const mkRate = Math.max(0, Number(toEnDigits(mkRateInput)) || 0);
+  const mkPaid = Math.max(0, Number(toEnDigits(mkPaidInput)) || 0);
   const mkTotal = Math.round(mkQty * mkRate);
   const mkDue = Math.max(0, mkTotal - mkPaid);
 
@@ -164,7 +164,7 @@ export const ProductionMakingTab: React.FC = () => {
     addMakingOrder({
       companyName: mkCompany.trim(),
       address: mkAddress.trim(),
-      phone: mkPhone.trim(),
+      phone: normalizeBdPhone(mkPhone) || mkPhone.trim(),
       productDescription: mkDesc.trim(),
       qty: mkQty,
       rate: mkRate,
@@ -173,7 +173,7 @@ export const ProductionMakingTab: React.FC = () => {
       bankName: mkPayMethod === 'Bank' ? mkBankName : undefined,
       senderNumber:
         mkPayMethod === 'bKash' || mkPayMethod === 'Nagad' || mkPayMethod === 'Rocket'
-          ? mkSenderNumber.trim() || undefined
+          ? normalizeBdPhone(mkSenderNumber) || mkSenderNumber.trim() || undefined
           : undefined,
       trxId: mkTrxId.trim() || undefined,
       date: mkDate,
@@ -194,7 +194,7 @@ export const ProductionMakingTab: React.FC = () => {
 
   const handleMakingCollectSubmit = (e: React.FormEvent, orderId: string) => {
     e.preventDefault();
-    const amt = Number(payAmtInput);
+    const amt = Number(toEnDigits(payAmtInput));
     if (!Number.isFinite(amt) || amt <= 0) return;
     recordMakingPayment({
       orderId,
@@ -203,7 +203,7 @@ export const ProductionMakingTab: React.FC = () => {
       bankName: payMethod === 'Bank' ? payBankName : undefined,
       senderNumber:
         payMethod === 'bKash' || payMethod === 'Nagad' || payMethod === 'Rocket'
-          ? paySenderNumber.trim() || undefined
+          ? normalizeBdPhone(paySenderNumber) || paySenderNumber.trim() || undefined
           : undefined,
       trxId: payTrxId.trim() || undefined,
       date: payDate,
@@ -217,8 +217,8 @@ export const ProductionMakingTab: React.FC = () => {
     showSuccess(`মেকিং অর্ডারে ${formatBDT(amt)} জমা হয়েছে।`);
   };
 
-  const rdQty = Math.max(0, Number(rdQtyInput) || 0);
-  const rdRate = Math.max(0, Number(rdRateInput) || 0);
+  const rdQty = Math.max(0, Number(toEnDigits(rdQtyInput)) || 0);
+  const rdRate = Math.max(0, Number(toEnDigits(rdRateInput)) || 0);
   const rdTotal = Math.round(rdQty * rdRate);
 
   const handleSelectReturnCustomer = (custId: string) => {
@@ -239,7 +239,7 @@ export const ProductionMakingTab: React.FC = () => {
       customerId: rdCustId || undefined,
       partyName: rdPartyName.trim(),
       partyAddress: rdPartyAddress.trim(),
-      partyPhone: rdPartyPhone.trim(),
+      partyPhone: normalizeBdPhone(rdPartyPhone) || rdPartyPhone.trim(),
       orderCode: rdOrderCode.trim() || undefined,
       productId: rdProductId || undefined,
       productDescription: rdDesc.trim(),

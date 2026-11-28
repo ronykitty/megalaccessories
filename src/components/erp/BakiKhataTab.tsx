@@ -3,7 +3,7 @@ import { BookOpen, CheckCircle2, Plus, Search, Trash2, Wallet } from 'lucide-rea
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS } from '../../data/seedData';
 import type { PaymentMethod } from '../../types';
-import { formatBDT } from '../../utils/format';
+import { formatBDT, normalizeBdPhone, toEnDigits } from '../../utils/format';
 
 const PAYMENT_CHANNELS: PaymentMethod[] = [
   'Cash',
@@ -83,7 +83,7 @@ export const BakiKhataTab: React.FC = () => {
         ? bakiTransactions.filter(
             (t) =>
               t.customerId === selectedCustomer.id ||
-              t.customerPhone.replace(/\s+/g, '') === selectedCustomer.phone.replace(/\s+/g, '')
+              normalizeBdPhone(t.customerPhone) === normalizeBdPhone(selectedCustomer.phone)
           )
         : [],
     [bakiTransactions, selectedCustomer]
@@ -91,17 +91,18 @@ export const BakiKhataTab: React.FC = () => {
 
   const handlePhoneLookup = (phoneVal: string) => {
     setCustPhone(phoneVal);
-    const clean = phoneVal.replace(/\s+/g, '');
-    const found = customers.find((c) => c.phone.replace(/\s+/g, '') === clean);
+    const clean = normalizeBdPhone(phoneVal);
+    if (!clean) return;
+    const found = customers.find((c) => normalizeBdPhone(c.phone) === clean);
     if (found) {
       setCustName(found.name);
       setCustAddr(found.address);
     }
   };
 
-  const qtyNum = Math.max(0, Number(qtyInput) || 0);
-  const rateNum = Math.max(0, Number(rateInput) || 0);
-  const paidNum = Math.max(0, Number(paidInput) || 0);
+  const qtyNum = Math.max(0, Number(toEnDigits(qtyInput)) || 0);
+  const rateNum = Math.max(0, Number(toEnDigits(rateInput)) || 0);
+  const paidNum = Math.max(0, Number(toEnDigits(paidInput)) || 0);
   const computedTotal = Math.round(qtyNum * rateNum);
   const computedDue = Math.max(0, computedTotal - paidNum);
 
@@ -116,7 +117,7 @@ export const BakiKhataTab: React.FC = () => {
     if (!custName.trim() || !custPhone.trim() || !desc.trim() || qtyNum <= 0) return;
     addBakiEntry({
       customerName: custName.trim(),
-      customerPhone: custPhone.trim(),
+      customerPhone: normalizeBdPhone(custPhone) || custPhone.trim(),
       customerAddress: custAddr.trim(),
       description: desc.trim(),
       qty: qtyNum,
@@ -124,7 +125,9 @@ export const BakiKhataTab: React.FC = () => {
       paidAmount: paidNum,
       paymentMethod: payMethod,
       bankName: isNewBank ? bankName : undefined,
-      senderNumber: isNewMfs ? senderNumber.trim() || undefined : undefined,
+      senderNumber: isNewMfs
+        ? normalizeBdPhone(senderNumber) || senderNumber.trim() || undefined
+        : undefined,
       trxId: isNewMfs || isNewBank ? trxId.trim() || undefined : undefined,
       note: note.trim(),
       date,
@@ -142,14 +145,16 @@ export const BakiKhataTab: React.FC = () => {
   const handleCollectBaki = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer) return;
-    const amt = Number(collectAmount);
+    const amt = Number(toEnDigits(collectAmount));
     if (!Number.isFinite(amt) || amt <= 0) return;
     recordBakiPayment({
       customerId: selectedCustomer.id,
       amount: amt,
       paymentMethod: collectMethod,
       bankName: isCollectBank ? collectBankName : undefined,
-      senderNumber: isCollectMfs ? collectSenderNumber.trim() || undefined : undefined,
+      senderNumber: isCollectMfs
+        ? normalizeBdPhone(collectSenderNumber) || collectSenderNumber.trim() || undefined
+        : undefined,
       trxId: isCollectMfs || isCollectBank ? collectTrxId.trim() || undefined : undefined,
       note: collectNote.trim(),
       date: collectDate,

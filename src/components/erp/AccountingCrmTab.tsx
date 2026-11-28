@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer, RotateCcw, Upload, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { LOGO_HORIZONTAL } from '../../data/seedData';
-import type { UserRole } from '../../types';
+import { BD_BANKS, LOGO_HORIZONTAL } from '../../data/seedData';
+import type { PaymentMethod, UserRole } from '../../types';
 import { downloadCSV, downloadJSON, formatBDT, formatDateTime } from '../../utils/format';
 
 interface AccountingCrmTabProps {
@@ -73,6 +73,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
   // Supplier Payment & Add
   const [paySupId, setPaySupId] = useState(suppliers[0]?.id ?? '');
   const [paySupAmount, setPaySupAmount] = useState('');
+  const [paySupMethod, setPaySupMethod] = useState<PaymentMethod>('Cash');
+  const [paySupBank, setPaySupBank] = useState(BD_BANKS[0]);
   const [supName, setSupName] = useState('');
   const [supPerson, setSupPerson] = useState('');
   const [supPhone, setSupPhone] = useState('');
@@ -120,7 +122,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       cashOut += v.paidAmount;
     });
     staffLedger
-      .filter((e) => e.type !== 'load_unload')
+      .filter((e) => e.type === 'advance' || e.type === 'salary_paid')
       .forEach((e) => {
         cashOut += e.amount;
       });
@@ -186,7 +188,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       .filter((p) => inRangeIso(p.date))
       .reduce((s, p) => s + p.amount, 0);
 
-    const totalIncome = salesTotal + bakiCollected + makingCollected;
+    const totalIncome = salesPaid + bakiCollected + makingCollected;
 
     // Connected Factory & Operational Expense Categories
     const rawMaterialCost = rawMaterials
@@ -202,7 +204,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     const staffAdvanceAndPay = staffLedger
       .filter((e) => (e.type === 'advance' || e.type === 'salary_paid') && inRangeIso(e.date))
       .reduce((s, e) => s + e.amount, 0);
-    const staffTotal = staffTiffin + staffOvertime + staffAdvanceAndPay;
+    // Only actual cash paid out to staff (advance + salary_paid) is deducted from cash/expense; tiffin & OT accrue to monthly payable
+    const staffTotal = staffAdvanceAndPay;
 
     const vanDriverWages = vanLogs
       .filter((v) => inRangeIso(v.date))
@@ -222,6 +225,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     const teaExp = expByCat('চা-নাস্তা আপ্যায়ন');
     const billsRentExp = expByCat('বিদ্যুৎ বিল') + expByCat('ঘর ভাড়া');
     const bankLoanPaid = expByCat('ব্যাংক লোন কিস্তি');
+    const supplierPaidExp = expByCat('সাপ্লায়ার বকেয়া পরিশোধ');
     const bossExp = expByCat('বসের খরচ');
     const otherExp =
       expByCat('পরিবহন ও লেবার') + expByCat('লোড-আনলোড মজুরি') + expByCat('অন্যান্য');
@@ -236,6 +240,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       teaExp +
       billsRentExp +
       bankLoanPaid +
+      supplierPaidExp +
       bossExp +
       otherExp;
 
@@ -281,6 +286,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
       teaExp,
       billsRentExp,
       bankLoanPaid,
+      supplierPaidExp,
       bossExp,
       otherExp,
       totalExpense,
@@ -315,7 +321,13 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     e.preventDefault();
     const amt = Number(paySupAmount);
     if (!paySupId || !Number.isFinite(amt) || amt <= 0) return;
-    recordSupplierPayment(paySupId, amt, 'সাপ্লায়ার বকেয়া পরিশোধ');
+    recordSupplierPayment(
+      paySupId,
+      amt,
+      'সাপ্লায়ার বকেয়া পরিশোধ',
+      paySupMethod,
+      paySupMethod === 'Bank' ? paySupBank : undefined
+    );
     setPaySupAmount('');
   };
 
@@ -461,13 +473,15 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                     `megal-report-${period}-${refDate}.csv`,
                     ['Category', 'Item', 'Amount_BDT'],
                     [
-                      ['Income', 'Sales Orders', reportData.salesTotal],
+                      ['Income', 'Sales Billed (Total)', reportData.salesTotal],
+                      ['Income', 'Order Cash/Bank Paid', reportData.salesPaid],
                       ['Income', 'Baki Collections', reportData.bakiCollected],
                       ['Income', 'Making Order Payments', reportData.makingCollected],
+                      ['Income', 'Total Realized Inflow', reportData.totalIncome],
                       ['Expense', 'Raw Materials & Powder', reportData.rawMaterialCost],
-                      ['Expense', 'Staff Tiffin', reportData.staffTiffin],
-                      ['Expense', 'Staff Overtime', reportData.staffOvertime],
                       ['Expense', 'Staff Advance & Salary Paid', reportData.staffAdvanceAndPay],
+                      ['Info (Accrued)', 'Staff Tiffin Accrued', reportData.staffTiffin],
+                      ['Info (Accrued)', 'Staff Overtime Accrued', reportData.staffOvertime],
                       ['Expense', 'Van Driver Wages', reportData.vanDriverWages],
                       ['Expense', 'Load/Unload Wages', reportData.loadUnloadCost],
                       ['Expense', 'Dice & Machine', reportData.diceMachineExp],
@@ -475,6 +489,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                       ['Expense', 'Tea & Hospitality', reportData.teaExp],
                       ['Expense', 'Electricity & Rent', reportData.billsRentExp],
                       ['Expense', 'Bank Loan Installments', reportData.bankLoanPaid],
+                      ['Expense', 'Supplier Due Paid', reportData.supplierPaidExp],
                       ['Expense', 'Boss Expenses', reportData.bossExp],
                       ['Expense', 'Other Expenses', reportData.otherExp],
                       ['Production', 'Good Pieces', reportData.prodGood],
@@ -540,16 +555,16 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 </h3>
                 <div className="flex justify-between">
                   <span className="text-slate-700">
-                    পণ্য বিক্রয় বিল ({reportData.orderCount} টি অর্ডার)
+                    পণ্য বিক্রয় বিল ({reportData.orderCount} টি অর্ডার — বাকি সহ)
                   </span>
-                  <span className="font-mono font-bold tabular-nums">
+                  <span className="font-mono font-semibold tabular-nums text-slate-800">
                     {formatBDT(reportData.salesTotal)}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-500">
-                  <span>অর্ডার হতে নগদ/ব্যাংকে জমা</span>
-                  <span className="font-mono tabular-nums">
-                    ({formatBDT(reportData.salesPaid)})
+                <div className="flex justify-between">
+                  <span className="text-slate-700">অর্ডার হতে নগদ/ব্যাংকে জমা</span>
+                  <span className="font-mono font-bold tabular-nums text-emerald-800">
+                    +{formatBDT(reportData.salesPaid)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -565,7 +580,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-emerald-300 text-sm font-bold text-emerald-950">
-                  <span>মোট আয় (Total Income)</span>
+                  <span>মোট নগদ/ব্যাংক আয় (Cash & Bank Inflow)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.totalIncome)}</span>
                 </div>
 
@@ -609,9 +624,17 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   <span className="font-mono tabular-nums">{formatBDT(reportData.rawMaterialCost)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>স্টাফ নাস্তা + ওভারটাইম + অগ্রিম/বেতন</span>
+                  <span>স্টাফকে নগদ প্রদান (অগ্রিম ও বেতন)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.staffTotal)}</span>
                 </div>
+                {(reportData.staffTiffin > 0 || reportData.staffOvertime > 0) && (
+                  <div className="flex justify-between text-[11px] text-slate-500 pl-2">
+                    <span>(নাস্তা ও ওভারটাইম অর্জিত — মাসিক বেতনে সমন্বয়)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatBDT(reportData.staffTiffin + reportData.staffOvertime)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>ভ্যানগাড়ির চালক মজুরি ({vanDrivers.length} জন)</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.vanDriverWages)}</span>
@@ -640,6 +663,12 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   <span>ব্যাংক লোন কিস্তি</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.bankLoanPaid)}</span>
                 </div>
+                {reportData.supplierPaidExp > 0 && (
+                  <div className="flex justify-between">
+                    <span>সাপ্লায়ার বকেয়া পরিশোধ</span>
+                    <span className="font-mono tabular-nums">{formatBDT(reportData.supplierPaidExp)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>বসের দৈনিক / মাসিক খরচ</span>
                   <span className="font-mono tabular-nums">{formatBDT(reportData.bossExp)}</span>
@@ -719,6 +748,31 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 onChange={(e) => setPaySupAmount(e.target.value)}
                 className="w-full h-10 px-3 border border-slate-300 rounded-lg font-mono"
               />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={paySupMethod}
+                  onChange={(e) => setPaySupMethod(e.target.value as PaymentMethod)}
+                  className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="Cash">Cash (নগদ)</option>
+                  <option value="Bank">Bank (ব্যাংক)</option>
+                  <option value="bKash">bKash</option>
+                  <option value="Nagad">Nagad</option>
+                </select>
+                {paySupMethod === 'Bank' && (
+                  <select
+                    value={paySupBank}
+                    onChange={(e) => setPaySupBank(e.target.value)}
+                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    {BD_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
               <button
                 type="submit"
                 className="h-10 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"

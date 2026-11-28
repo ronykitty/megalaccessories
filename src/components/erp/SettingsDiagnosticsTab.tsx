@@ -53,6 +53,8 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     addCoupon,
     toggleCoupon,
     pushCatalogToSupabase,
+    syncAllDataToSupabase,
+    pullAllDataFromSupabase,
     clearSampleDemoData,
     resetAllData,
   } = useStore();
@@ -87,6 +89,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [healthResults, setHealthResults] = useState<TableHealthResult[] | null>(null);
   const [healthStatusMsg, setHealthStatusMsg] = useState('');
   const [syncingCatalog, setSyncingCatalog] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
 
   useEffect(() => {
     setForm(settings);
@@ -170,6 +173,20 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     const res = await pushCatalogToSupabase();
     setHealthStatusMsg(res.message);
     setSyncingCatalog(false);
+  };
+
+  const handlePushCloudSnapshot = async () => {
+    setSyncingCloud(true);
+    const res = await syncAllDataToSupabase();
+    setHealthStatusMsg(res.message);
+    setSyncingCloud(false);
+  };
+
+  const handlePullCloudSnapshot = async () => {
+    setSyncingCloud(true);
+    const res = await pullAllDataFromSupabase();
+    setHealthStatusMsg(res.message);
+    setSyncingCloud(false);
   };
 
   return (
@@ -773,7 +790,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   type="button"
                   disabled={checkingHealth}
                   onClick={handleRunDiagnostics}
-                  className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+                  className="h-9 px-3.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
                   টেবিল হেলথ চেক
@@ -782,9 +799,25 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   type="button"
                   disabled={syncingCatalog}
                   onClick={handleSyncCatalog}
-                  className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg"
+                  className="h-9 px-3.5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg"
                 >
                   {syncingCatalog ? 'সিঙ্ক হচ্ছে...' : 'ক্যাটালগ Supabase-এ পাঠান'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingCloud}
+                  onClick={handlePushCloudSnapshot}
+                  className="h-9 px-3.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-lg"
+                >
+                  {syncingCloud ? 'সিঙ্ক হচ্ছে...' : 'ক্লাউডে ব্যাকআপ সিঙ্ক'}
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingCloud}
+                  onClick={handlePullCloudSnapshot}
+                  className="h-9 px-3.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg"
+                >
+                  ক্লাউড থেকে লোড
                 </button>
               </div>
             </div>

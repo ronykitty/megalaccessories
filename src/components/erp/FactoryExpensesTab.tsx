@@ -23,7 +23,7 @@ import {
   WORKSHOP_WORK_TYPES,
 } from '../../data/seedData';
 import type { ExpenseCategory, PaymentMethod, VanDriver } from '../../types';
-import { formatBDT, formatDateTime } from '../../utils/format';
+import { formatBDT, formatDateTime, normalizeBdPhone, toEnDigits } from '../../utils/format';
 
 export const FactoryExpensesTab: React.FC = () => {
   const {
@@ -128,6 +128,7 @@ export const FactoryExpensesTab: React.FC = () => {
 
   // Bank Loan Payment State
   const [loanPayAmount, setLoanPayAmount] = useState('');
+  const [loanPayMethod, setLoanPayMethod] = useState<'Bank' | 'Cash'>('Bank');
   const [loanPayNote, setLoanPayNote] = useState('');
   const [newBankName, setNewBankName] = useState('');
   const [newLoanTotal, setNewLoanTotal] = useState('');
@@ -139,10 +140,10 @@ export const FactoryExpensesTab: React.FC = () => {
   };
 
   // Raw Material calculations
-  const matKg = Math.max(0, Number(matKgInput) || 0);
-  const matRate = Math.max(0, Number(matRateInput) || 0);
-  const matPrevDue = Math.max(0, Number(matPrevDueInput) || 0);
-  const matPaid = Math.max(0, Number(matPaidInput) || 0);
+  const matKg = Math.max(0, Number(toEnDigits(matKgInput)) || 0);
+  const matRate = Math.max(0, Number(toEnDigits(matRateInput)) || 0);
+  const matPrevDue = Math.max(0, Number(toEnDigits(matPrevDueInput)) || 0);
+  const matPaid = Math.max(0, Number(toEnDigits(matPaidInput)) || 0);
   const matSubtotal = Math.round(matKg * matRate);
   const matTotal = matSubtotal + matPrevDue;
   const matDue = Math.max(0, matTotal - matPaid);
@@ -163,7 +164,7 @@ export const FactoryExpensesTab: React.FC = () => {
       bankName: matMethod === 'Bank' ? matBankName : undefined,
       senderNumber:
         matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket'
-          ? matSenderNum.trim() || undefined
+          ? normalizeBdPhone(matSenderNum) || matSenderNum.trim() || undefined
           : undefined,
       trxId: matTrxId.trim() || undefined,
       date: matDate,
@@ -178,8 +179,8 @@ export const FactoryExpensesTab: React.FC = () => {
   };
 
   // Load/Unload calculations
-  const luQty = Math.max(0, Number(luQtyInput) || 0);
-  const luRate = Math.max(0, Number(luRateInput) || 0);
+  const luQty = Math.max(0, Number(toEnDigits(luQtyInput)) || 0);
+  const luRate = Math.max(0, Number(toEnDigits(luRateInput)) || 0);
   const luTotalWage = Math.round(luQty * luRate);
   const luPerStaff = luStaffIds.length > 0 ? Math.round(luTotalWage / luStaffIds.length) : 0;
 
@@ -222,12 +223,12 @@ export const FactoryExpensesTab: React.FC = () => {
 
   // Van Driver Calculations
   const selectedDriver = vanDrivers.find((d) => d.id === selDriverId) ?? vanDrivers[0];
-  const dQty = Math.max(0, Number(vanDoubleInput) || 0);
-  const sQty = Math.max(0, Number(vanSingleInput) || 0);
-  const sevenQty = Math.max(0, Number(van7InchInput) || 0);
-  const fourQty = Math.max(0, Number(van4InchInput) || 0);
-  const oQty = Math.max(0, Number(vanOtherQtyInput) || 0);
-  const oRate = Math.max(0, Number(vanOtherRateInput) || 0);
+  const dQty = Math.max(0, Number(toEnDigits(vanDoubleInput)) || 0);
+  const sQty = Math.max(0, Number(toEnDigits(vanSingleInput)) || 0);
+  const sevenQty = Math.max(0, Number(toEnDigits(van7InchInput)) || 0);
+  const fourQty = Math.max(0, Number(toEnDigits(van4InchInput)) || 0);
+  const oQty = Math.max(0, Number(toEnDigits(vanOtherQtyInput)) || 0);
+  const oRate = Math.max(0, Number(toEnDigits(vanOtherRateInput)) || 0);
   const totalVanPieces = dQty + sQty + sevenQty + fourQty + oQty;
 
   const rDouble = selectedDriver?.rateDouble ?? selectedDriver?.ratePerPiece ?? 3;
@@ -256,7 +257,7 @@ export const FactoryExpensesTab: React.FC = () => {
     e.preventDefault();
     if (!selectedDriver) return;
     if (vanEntryType === 'advance') {
-      const adv = Math.max(0, Number(vanPaidInput) || 0);
+      const adv = Math.max(0, Number(toEnDigits(vanPaidInput)) || 0);
       if (adv <= 0) return;
       recordVanDelivery({
         driverId: selectedDriver.id,
@@ -277,7 +278,10 @@ export const FactoryExpensesTab: React.FC = () => {
     }
 
     if (totalVanPieces <= 0) return;
-    const paidNum = vanPaidInput === '' ? calcVanWage : Math.max(0, Number(vanPaidInput) || 0);
+    const paidNum =
+      vanPaidInput.trim() === ''
+        ? calcVanWage
+        : Math.max(0, Number(toEnDigits(vanPaidInput)) || 0);
     recordVanDelivery({
       driverId: selectedDriver.id,
       driverName: selectedDriver.name,
@@ -330,10 +334,10 @@ export const FactoryExpensesTab: React.FC = () => {
     e.preventDefault();
     if (!editingDriver) return;
     updateVanDriver(editingDriver.id, {
-      rateDouble: Number(drvDoubleRate) || editingDriver.ratePerPiece,
-      rateSingle: Number(drvSingleRate) || editingDriver.ratePerPiece,
-      rate7Inch: Number(drv7Rate) || editingDriver.ratePerPiece,
-      rate4Inch: Number(drv4Rate) || editingDriver.ratePerPiece,
+      rateDouble: Number(toEnDigits(drvDoubleRate)) || editingDriver.ratePerPiece,
+      rateSingle: Number(toEnDigits(drvSingleRate)) || editingDriver.ratePerPiece,
+      rate7Inch: Number(toEnDigits(drv7Rate)) || editingDriver.ratePerPiece,
+      rate4Inch: Number(toEnDigits(drv4Rate)) || editingDriver.ratePerPiece,
     });
     setEditingDriver(null);
     showToast('ড্রাইভারের প্রোডাক্ট ভিত্তিক পিস রেট আপডেট হয়েছে।');
@@ -342,10 +346,10 @@ export const FactoryExpensesTab: React.FC = () => {
   const handleAddDriver = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDriverName.trim() || !newDriverPhone.trim()) return;
-    const baseRate = Number(newDriverRateInput) || 2.5;
+    const baseRate = Number(toEnDigits(newDriverRateInput)) || 2.5;
     addVanDriver({
       name: newDriverName.trim(),
-      phone: newDriverPhone.trim(),
+      phone: normalizeBdPhone(newDriverPhone) || newDriverPhone.trim(),
       address: 'ঢাকা',
       ratePerPiece: baseRate,
       rateDouble: baseRate + 0.5,
@@ -367,7 +371,7 @@ export const FactoryExpensesTab: React.FC = () => {
     e: React.FormEvent
   ) => {
     e.preventDefault();
-    const amt = Number(expAmountInput);
+    const amt = Number(toEnDigits(expAmountInput));
     if (!expTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
     addExpense({
       category,
@@ -1716,24 +1720,42 @@ export const FactoryExpensesTab: React.FC = () => {
                         placeholder={`কিস্তি (৳${loan.monthlyInstallment})`}
                         value={loanPayAmount}
                         onChange={(e) => setLoanPayAmount(e.target.value)}
-                        className="w-40 h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                        className="w-36 h-9 px-3 border border-slate-300 rounded-lg font-mono"
                       />
+                      <select
+                        value={loanPayMethod}
+                        onChange={(e) => setLoanPayMethod(e.target.value as 'Bank' | 'Cash')}
+                        className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-medium"
+                      >
+                        <option value="Bank">Bank (ব্যাংক)</option>
+                        <option value="Cash">Cash (নগদ ক্যাশ)</option>
+                      </select>
                       <input
                         type="text"
                         placeholder="নোট / কিস্তি নং"
                         value={loanPayNote}
                         onChange={(e) => setLoanPayNote(e.target.value)}
-                        className="flex-1 h-9 px-3 border border-slate-300 rounded-lg"
+                        className="flex-1 min-w-[120px] h-9 px-3 border border-slate-300 rounded-lg"
                       />
                       <button
                         type="button"
                         onClick={() => {
-                          const amt = Number(loanPayAmount) || loan.monthlyInstallment;
+                          const amt =
+                            Number(toEnDigits(loanPayAmount)) || loan.monthlyInstallment;
                           if (amt <= 0) return;
-                          recordLoanPayment(loan.id, amt, expDate, loanPayNote);
+                          recordLoanPayment(
+                            loan.id,
+                            amt,
+                            expDate,
+                            loanPayNote,
+                            loanPayMethod,
+                            loan.bankName
+                          );
                           setLoanPayAmount('');
                           setLoanPayNote('');
-                          showToast(`${loan.bankName}-এ ${formatBDT(amt)} কিস্তি জমা হয়েছে।`);
+                          showToast(
+                            `${loan.bankName}-এ ${formatBDT(amt)} (${loanPayMethod}) কিস্তি জমা হয়েছে।`
+                          );
                         }}
                         className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
                       >
@@ -1764,13 +1786,15 @@ export const FactoryExpensesTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
-                      if (!newBankName.trim() || !newLoanTotal) return;
+                      const totalAmt = Number(toEnDigits(newLoanTotal));
+                      if (!newBankName.trim() || !Number.isFinite(totalAmt) || totalAmt <= 0)
+                        return;
                       addBankLoan({
                         bankName: newBankName.trim(),
                         accountNo: 'New Loan',
-                        totalLoanAmount: Number(newLoanTotal),
+                        totalLoanAmount: totalAmt,
                         totalPaid: 0,
-                        monthlyInstallment: Number(newLoanEmi) || 10000,
+                        monthlyInstallment: Number(toEnDigits(newLoanEmi)) || 10000,
                         note: '',
                       });
                       setNewBankName('');
