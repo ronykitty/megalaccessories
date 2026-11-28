@@ -44,7 +44,7 @@ function verifyWorkerToken(authHeader: string | string[] | undefined, secret: st
 }
 
 export default function handler(req: VercelReq, res: VercelRes) {
-  const secret = process.env.SESSION_SECRET?.trim();
+  const secret = (process.env.SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || '').trim();
   if (!secret) {
     res.status(503).json({ error: 'SESSION_SECRET এনভায়রনমেন্ট ভেরিয়েবল কনফিগার করা নেই।' });
     return;

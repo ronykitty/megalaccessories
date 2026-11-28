@@ -91,7 +91,9 @@ interface VercelRes {
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
-  const secret = process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+  const secret =
+    (process.env.SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || '').trim() ||
+    crypto.randomBytes(32).toString('hex');
   const user = verifyBearer(req.headers?.authorization, secret);
   if (!user) {
     res.status(401).json({ error: 'লগইন প্রয়োজন।' });
@@ -104,8 +106,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   const supaUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const serviceKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim();
 

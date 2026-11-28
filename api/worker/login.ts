@@ -30,18 +30,22 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
-  const secret = process.env.SESSION_SECRET?.trim();
+  const secret = (process.env.SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || '').trim();
   const supaUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
   const serviceKey = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim();
 
   if (!secret || !supaUrl || !serviceKey) {
+    const missing = [
+      !secret ? 'SESSION_SECRET' : '',
+      !supaUrl ? 'SUPABASE_URL' : '',
+      !serviceKey ? 'SUPABASE_SECRET_KEY' : '',
+    ].filter(Boolean);
     res.status(503).json({
-      error:
-        'ভার্চেল সার্ভারে SESSION_SECRET, SUPABASE_URL এবং SUPABASE_SECRET_KEY এনভায়রনমেন্ট ভেরিয়েবল সেট করা নেই।',
+      error: `ভার্চেল সার্ভারে ${missing.join(', ')} এনভায়রনমেন্ট ভেরিয়েবল পাওয়া যায়নি।`,
     });
     return;
   }

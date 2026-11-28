@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || '').trim() ||
+  crypto.randomBytes(32).toString('hex');
 
 interface SessionPayload {
   email: string;

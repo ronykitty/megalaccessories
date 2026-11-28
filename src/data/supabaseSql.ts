@@ -571,6 +571,14 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated;
 -- Lock down worker_accounts & erp_accounts so password hashes are strictly server-side (service_role only)
 REVOKE ALL ON public.worker_accounts FROM anon, authenticated;
 REVOKE ALL ON public.erp_accounts FROM anon, authenticated;
+GRANT ALL ON TABLE public.worker_accounts TO postgres, service_role;
+GRANT ALL ON TABLE public.erp_accounts TO postgres, service_role;
+
+DROP POLICY IF EXISTS "Service role full access worker_accounts" ON public.worker_accounts;
+CREATE POLICY "Service role full access worker_accounts" ON public.worker_accounts FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Service role full access erp_accounts" ON public.erp_accounts;
+CREATE POLICY "Service role full access erp_accounts" ON public.erp_accounts FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- Atomic RPC: Place Order
 CREATE OR REPLACE FUNCTION public.place_order_atomic(
