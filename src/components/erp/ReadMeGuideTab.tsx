@@ -20,7 +20,6 @@ import {
   Smartphone,
   Users,
 } from 'lucide-react';
-import type { UserRole } from '../../types';
 
 export type GuideTargetTab =
   | 'overview'
@@ -35,12 +34,11 @@ export type GuideTargetTab =
   | 'settings';
 
 interface ReadMeGuideTabProps {
-  role: UserRole;
   canAccessSettings: boolean;
   onNavigateTab: (tab: GuideTargetTab) => void;
 }
 
-type GuideCategory = 'all' | 'daily' | 'operations' | 'people' | 'finance' | 'security';
+type GuideCategory = 'all' | 'daily' | 'operations' | 'people' | 'finance' | 'settings';
 
 interface GuideSection {
   id: string;
@@ -67,14 +65,14 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'daily',
     targetTab: 'overview',
     targetLabel: 'ড্যাশবোর্ডে যান',
-    audience: 'সুপার অ্যাডমিন, বস ও ম্যানেজার',
+    audience: 'মালিক, বস ও ম্যানেজার',
     icon: <BarChart3 className="w-4 h-4 text-blue-900" />,
     steps: [
       'অ্যাপে লগইন করলেই প্রথমে ড্যাশবোর্ড ওপেন হয়। এখান থেকে আজকের মোট কালেকশন, মোট খরচ, রেডি স্টক এবং মার্কেট বাকি এক নজরে দেখা যায়।',
       'ব্যাংক ও ক্যাশ ব্যালেন্স হিসাবের ক্ষেত্রে ওপেনিং ব্যালেন্স + নগদ বিক্রি + বাকি আদায় − সকল খরচ ও বেতন স্বয়ংক্রিয়ভাবে হিসাব হয়।',
       'নিচের দ্রুত অ্যাকশন বাটনগুলোতে ক্লিক করে সরাসরি প্রতিদিন খাতা, অর্ডার চালান বা প্রোডাকশন পেজে যাওয়া যায়।',
     ],
-    tip: 'ড্যাশবোর্ডের কোনো সংখ্যা ভুল মনে হলে প্রথমে "প্রতিদিন খাতা" ও "সেটিংস > পূর্বের হিসাব (Opening Balance)" যাচাই করুন।',
+    tip: 'ড্যাশবোর্ডের কোনো সংখ্যা ভুল মনে হলে প্রথমে "প্রতিদিন খাতা" ও "পূর্বের হিসাব (Opening Balance)" যাচাই করুন।',
     keywords: ['ড্যাশবোর্ড', 'dashboard', 'ক্যাশ', 'ব্যাংক', 'লাভ', 'হিসাব'],
   },
   {
@@ -104,7 +102,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'operations',
     targetTab: 'pos',
     targetLabel: 'অর্ডার ও চালান দেখুন',
-    audience: 'অ্যাডমিন, ম্যানেজার ও স্টাফ',
+    audience: 'মালিক, বস, ম্যানেজার ও স্টাফ',
     icon: <ShoppingCart className="w-4 h-4 text-blue-800" />,
     steps: [
       'নতুন চালান তৈরি করতে কাস্টমারের নাম/মোবাইল লিখুন (পুরোনো কাস্টমার হলে তালিকা থেকে সিলেক্ট করুন) এবং প্রোডাক্ট ও পরিমাণ যোগ করুন।',
@@ -112,7 +110,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       'যেকোনো চালান সেভ করার পর সাথে সাথে প্রিন্ট বা PDF ভাউচার বের করে হোয়াটসঅ্যাপে পাঠানো যায়।',
       'পাবলিক স্টোরফ্রন্ট থেকে কাস্টমাররা অর্ডার করলে সেগুলো এখানে পেন্ডিং তালিকায় আসে — যাচাই করে কনফার্ম বা ডেলিভারি স্ট্যাটাস আপডেট করুন।',
     ],
-    tip: 'হোয়াটসঅ্যাপ কমিউনিকেশনের জন্য অফিসিয়াল ম্যানেজার নম্বর (01732749302) সেট করা আছে; সেটিংস থেকে প্রয়োজনে পরিবর্তন করা যায়।',
+    tip: 'হোয়াটসঅ্যাপ কমিউনিকেশনের জন্য অফিসিয়াল ম্যানেজার নম্বর (01732749302) সেট করা আছে; প্রয়োজনে প্রতিষ্ঠান সেটিংস থেকে পরিবর্তন করা যায়।',
     keywords: ['অর্ডার', 'চালান', 'pos', 'বিক্রি', 'invoice', 'স্টোরফ্রন্ট', 'ভাউচার'],
   },
   {
@@ -123,7 +121,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'operations',
     targetTab: 'production',
     targetLabel: 'প্রোডাকশন ট্যাবে যান',
-    audience: 'সুপার অ্যাডমিন, বস ও ম্যানেজার',
+    audience: 'মালিক, বস ও ম্যানেজার',
     icon: <Cog className="w-4 h-4 text-indigo-700" />,
     steps: [
       'দৈনিক প্রোডাকশন: ৩টি মেশিনের প্রতিটিতে কোন প্রোডাক্ট কত পিস তৈরি হলো এবং অপারেটর কে ছিলেন তা এন্ট্রি করলে ইনভেন্টরি স্টক অটোমেটিক বেড়ে যাবে।',
@@ -148,7 +146,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       'নতুন প্রোডাক্ট যোগ করতে "+ নতুন প্রোডাক্ট" বাটনে ক্লিক করে নাম, ক্যাটাগরি, দাম এবং ছবি যুক্ত করুন।',
       'প্রোডাকশন এন্ট্রি হলে স্টক বাড়ে এবং অর্ডার ডেলিভারি/বিক্রি হলে স্টক স্বয়ংক্রিয়ভাবে কমে যায়।',
     ],
-    tip: '১ ডিসেম্বরের আগে ফ্যাক্টরি রিসেট দিলে সব পণ্যের স্টক 0 পিস হয়ে যাবে; এরপর বাস্তব ফিজিক্যাল স্টক অনুযায়ী প্রোডাকশন বা স্টক অ্যাডজাস্টমেন্ট দিয়ে শুরু করুন।',
+    tip: '১ ডিসেম্বর বাস্তব ফিজিক্যাল স্টক অনুযায়ী প্রোডাকশন বা স্টক আপডেট করে শুরু করলে পরবর্তী সব বিক্রি ও মজুদের হিসাব নির্ভুল থাকবে।',
     keywords: ['ইনভেন্টরি', 'স্টক', 'প্রোডাক্ট', 'মজুদ', 'দাম', 'inventory'],
   },
   {
@@ -159,7 +157,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'finance',
     targetTab: 'baki',
     targetLabel: 'বাকি খাতা খুলুন',
-    audience: 'সুপার অ্যাডমিন, বস ও ম্যানেজার',
+    audience: 'মালিক, বস ও ম্যানেজার',
     icon: <BookOpen className="w-4 h-4 text-rose-700" />,
     steps: [
       'নতুন কাস্টমার বা পুরোনো কাস্টমারের নামে বাকি বিল যোগ করা এবং আদায়কৃত টাকা (ক্যাশ/ব্যাংক/MFS) রেকর্ড করা যায়।',
@@ -178,7 +176,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     targetTab: 'staff',
     targetLabel: 'স্টাফ ও বেতন ট্যাব',
     staffPortalLink: '/staff',
-    audience: 'ম্যানেজার/সুপার অ্যাডমিন + স্টাফ ও ভ্যান চালক',
+    audience: 'ম্যানেজার/বস + স্টাফ ও ভ্যান চালক',
     icon: <Users className="w-4 h-4 text-teal-700" />,
     steps: [
       'প্রতিটি স্টাফের মাসিক বেতন, ওভারটাইম (ঘণ্টা/টাকা), অগ্রিম (Advance), বোনাস এবং মাসিক নাস্তার বিল এখানে এন্ট্রি করা যায়। কোনো এন্ট্রিতে ভুল হলে সরাসরি ডিলিট/রিমুভ করার বাটনও রয়েছে।',
@@ -197,7 +195,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'finance',
     targetTab: 'factory',
     targetLabel: 'কারখানা ও ব্যয় ট্যাব',
-    audience: 'সুপার অ্যাডমিন, বস ও ম্যানেজার',
+    audience: 'মালিক, বস ও ম্যানেজার',
     icon: <Factory className="w-4 h-4 text-slate-800" />,
     steps: [
       'ওয়ার্কশপ (কাস্টম): একাধিক ওয়ার্কশপের কাজ সরাসরি কাস্টম নামে এন্ট্রি করা যায়; একবার টাইপ করলে নাম অটো-সেভ হয়ে যায়।',
@@ -217,33 +215,33 @@ const GUIDE_SECTIONS: GuideSection[] = [
     category: 'finance',
     targetTab: 'accounting',
     targetLabel: 'রিপোর্ট ও রিকভারি দেখুন',
-    audience: 'সুপার অ্যাডমিন, বস ও অনুমোদিত ম্যানেজার',
+    audience: 'মালিক, বস ও অনুমোদিত ম্যানেজার',
     icon: <FileSpreadsheet className="w-4 h-4 text-blue-900" />,
     steps: [
       'এখান থেকে নির্দিষ্ট তারিখ বা মাসের মোট বিক্রি, বাকি আদায়, মেকিং ও হাওলাদ জমা বনাম কারখানা খরচ, কাঁচামাল, স্টাফ বেতন ও ব্যাংক কিস্তির বিস্তারিত রিপোর্ট প্রিন্ট/এক্সপোর্ট করা যায়।',
-      'ম্যানেজার বা অ্যাডমিন কোনো এন্ট্রি ডিলিট করলে তা সাথে সাথে মুছে না গিয়ে "ডিলিট রিকভারি / অডিট লগ"-এ জমা থাকে, যাতে সুপার অ্যাডমিন বা অনুমতিপ্রাপ্ত ইউজার তা যাচাই করে রিস্টোর করতে পারেন।',
+      'কোনো এন্ট্রি ভুলবশত ডিলিট হলে তা সাথে সাথে হারিয়ে না গিয়ে "ডিলিট রিকভারি / অডিট লগ"-এ জমা থাকে, যা অনুমতিপ্রাপ্ত ইউজার যাচাই করে রিস্টোর করতে পারেন।',
     ],
-    tip: 'রিপোর্ট সেকশনে এখন আর কোনো "রনি / মালিক জমা" হিসাব রাখা হয়নি — শুধুমাত্র প্রকৃত ব্যবসা, কালেকশন ও হাওলাদ লেনদেন দেখানো হয়।',
+    tip: 'রিপোর্ট সেকশনে প্রকৃত ব্যবসা, কালেকশন ও হাওলাদ লেনদেনের স্বচ্ছ হিসাব আলাদাভাবে দেখা যায়।',
     keywords: ['রিপোর্ট', 'লাভ ক্ষতি', 'রিকভারি', 'ডিলিট', 'অডিট', 'রিসাইকেল', 'accounting'],
   },
   {
     id: 'settings',
     number: '১০',
-    title: 'ইউজার এক্সেস, পূর্বের হিসাব, Supabase সিঙ্ক ও ফ্যাক্টরি রিসেট',
-    subtitle: 'নতুন ইউজার তৈরি/বাতিল, ১ ডিসেম্বর লাইভ শুরুর ফ্যাক্টরি রিসেট এবং ক্লাউড ডাটাবেজ হেলথ চেক।',
-    category: 'security',
+    title: 'প্রতিষ্ঠান সেটিংস, পূর্বের হিসাব, ইউজার এক্সেস ও কুপন',
+    subtitle: 'প্রতিষ্ঠানের তথ্য, ১ ডিসেম্বরের পূর্বের হিসাব (Opening Balance), ইউজার পারমিশন ও কুপন ম্যানেজমেন্ট।',
+    category: 'settings',
     targetTab: 'settings',
-    targetLabel: 'সেটিংস ও ফ্যাক্টরি রিসেটে যান',
-    audience: 'সুপার অ্যাডমিন (burhanuddinrony@gmail.com)',
-    icon: <Settings className="w-4 h-4 text-rose-700" />,
+    targetLabel: 'সেটিংস ট্যাবে যান',
+    audience: 'অনুমোদিত অ্যাডমিন',
+    icon: <Settings className="w-4 h-4 text-slate-700" />,
     steps: [
-      'টিম এক্সেস ও পারমিশন: নতুন ম্যানেজার, বস বা স্টাফ ইউজার তৈরি করা, পাসওয়ার্ড পরিবর্তন করা, কোন ইউজার কী দেখতে পারবে তা ঠিক করা বা প্রয়োজনে এক্সেস বন্ধ/ডিলিট করা যায়।',
-      'পূর্বের হিসাব (Opening Balance): "প্রতিষ্ঠান, পূর্বের হিসাব ও কুপন" ট্যাব থেকে সফটওয়্যার শুরুর দিনের পূর্বের ক্যাশ, ব্যাংক ব্যালেন্স, পূর্বের মার্কেট বাকি ও সাপ্লায়ার দেনা সেট করা যায়।',
-      'হাই-সিকিউরিটি ফ্যাক্টরি রিসেট (সুপার অ্যাডমিন এক্সক্লুসিভ): ১ ডিসেম্বর অফিসিয়াল হিসাব শুরু করার আগে সব পুরোনো ও টেস্ট ডাটা মুছতে টিম ট্যাবের ডান পাশের লাল বক্সে ক্লিক করে "RESET" লিখে কনফার্ম করুন। এতে ব্রাউজার ও Supabase থেকে সব টেস্ট ডাটা চিরতরে শূন্য (০) হবে এবং অটোমেটিক আর ফিরে আসবে না।',
-      'ফ্যাক্টরি রিসেট করলেও প্রোডাক্ট ক্যাটালগ, স্টাফ ও ৩ জন ভ্যান ড্রাইভারের লগইন/প্রোফাইল, IDLC ও BRAC লোন অ্যাকাউন্ট এবং অটো-সেভ কাস্টম নাম নিরাপদ থাকবে।',
+      'প্রতিষ্ঠান ও যোগাযোগ সেটিংস: কোম্পানির নাম, ঠিকানা, ম্যানেজার ফোন, হোয়াটসঅ্যাপ ও পেমেন্ট নাম্বার (bKash/Nagad/Rocket) পরিবর্তন করা যায়।',
+      'পূর্বের হিসাব (Opening Balance): সফটওয়্যার শুরুর দিনের পূর্বের ক্যাশ, ব্যাংক ব্যালেন্স, পূর্বের মার্কেট বাকি ও সাপ্লায়ার দেনা সেট করা যায়।',
+      'টিম এক্সেস ও পারমিশন: নতুন ম্যানেজার, বস বা স্টাফ ইউজার তৈরি করা, পাসওয়ার্ড পরিবর্তন করা এবং কে কোন অংশ ব্যবহার করতে পারবে তা নির্ধারণ করা যায়।',
+      'কুপন কোড: স্টোরফ্রন্ট ও চালানের জন্য ছাড়ের কুপন তৈরি ও চালু/বন্ধ করা যায়।',
     ],
-    tip: 'ম্যানেজার বা স্টাফ অ্যাকাউন্ট দিয়ে কখনোই ফ্যাক্টরি রিসেট করা যায় না — নিরাপত্তার জন্য এটি শুধুমাত্র সুপার অ্যাডমিনের জন্য সংরক্ষিত।',
-    keywords: ['সেটিংস', 'ফ্যাক্টরি রিসেট', 'reset', 'রিসেট', 'এক্সেস', 'পারমিশন', 'supabase', 'opening', 'ডিসেম্বর'],
+    tip: 'হিসাবের শুরুতে একবার সঠিক Opening Balance সেট করলে প্রতিদিন ও মাস শেষে নিট ক্যাশ-ব্যাংক হিসাব একদম মিলে যাবে।',
+    keywords: ['সেটিংস', 'এক্সেস', 'পারমিশন', 'opening', 'কুপন', 'ডিসেম্বর', 'পূর্বের হিসাব'],
   },
 ];
 
@@ -253,11 +251,10 @@ const CATEGORY_OPTIONS: Array<{ id: GuideCategory; label: string }> = [
   { id: 'operations', label: 'অর্ডার, প্রোডাকশন ও স্টক' },
   { id: 'people', label: 'স্টাফ ও ভ্যান পোর্টাল' },
   { id: 'finance', label: 'ব্যয়, লোন, বাকি ও রিপোর্ট' },
-  { id: 'security', label: 'ফ্যাক্টরি রিসেট ও সেটিংস' },
+  { id: 'settings', label: 'প্রতিষ্ঠান ও সেটিংস' },
 ];
 
 export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
-  role,
   canAccessSettings,
   onNavigateTab,
 }) => {
@@ -267,7 +264,6 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
     overview: true,
     daily_khata: true,
     factory: true,
-    settings: true,
   });
 
   const filteredSections = useMemo(() => {
@@ -318,7 +314,7 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
               সফটওয়্যার পরিচালনার সহজ নির্দেশিকা (Read Me)
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              ড্যাশবোর্ড, প্রতিদিন খাতা, কাস্টম ওয়ার্কশপ/CNC/শেপায়ার্ড, ব্যাংক কিস্তি, ভ্যান ড্রাইভারের হিসাব, স্টাফ পোর্টাল এবং ১ ডিসেম্বর লাইভ শুরুর ফ্যাক্টরি রিসেট — সব নিয়ম এখানে ধাপে ধাপে গুছিয়ে দেওয়া আছে।
+              ড্যাশবোর্ড, প্রতিদিন খাতা, কাস্টম ওয়ার্কশপ/CNC/শেপায়ার্ড, ব্যাংক কিস্তি, ভ্যান ড্রাইভারের হিসাব, স্টাফ পোর্টাল এবং বিস্তারিত রিপোর্ট — সব নিয়ম এখানে ধাপে ধাপে গুছিয়ে দেওয়া আছে।
             </p>
           </div>
 
@@ -348,7 +344,7 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="বিষয় খুঁজুন (যেমন: প্রতিদিন খাতা, ভ্যান, কিস্তি, CNC, রিসেট)..."
+              placeholder="বিষয় খুঁজুন (যেমন: প্রতিদিন খাতা, ভ্যান, কিস্তি, CNC)..."
               className="w-full h-10 pl-9 pr-3 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
             />
           </div>
@@ -385,21 +381,21 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-              <span className="font-bold text-rose-800 block">ধাপ ১ · ফ্যাক্টরি রিসেট (সুপার অ্যাডমিন)</span>
+              <span className="font-bold text-blue-900 block">ধাপ ১ · পূর্বের হিসাব (Opening)</span>
               <p className="text-slate-600 leading-relaxed">
-                পুরোনো/টেস্ট ডাটা থাকলে <span className="font-semibold">সেটিংস &gt; ফ্যাক্টরি রিসেট</span> থেকে <span className="font-mono font-bold">RESET</span> লিখে সব শূন্য (০) করে নিন।
+                সেটিংস থেকে ১ ডিসেম্বরের শুরুর ক্যাশ, ব্যাংক ব্যালেন্স, পূর্বের মার্কেট বাকি ও সাপ্লায়ার দেনা বসিয়ে সেভ করুন।
               </p>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-              <span className="font-bold text-blue-900 block">ধাপ ২ · পূর্বের হিসাব (Opening)</span>
-              <p className="text-slate-600 leading-relaxed">
-                সেটিংস থেকে ১ ডিসেম্বরের শুরুর ক্যাশ, ব্যাংক ব্যালেন্স, পূর্বের মার্কেট বাকি ও সাপ্লায়ার দেনা সেভ করুন।
-              </p>
-            </div>
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-              <span className="font-bold text-indigo-900 block">ধাপ ৩ · IDLC/BRAC লোন ও রেডি স্টক</span>
+              <span className="font-bold text-indigo-900 block">ধাপ ২ · IDLC/BRAC লোন ও রেডি স্টক</span>
               <p className="text-slate-600 leading-relaxed">
                 কারখানা ট্যাবে IDLC ও BRAC লোনের বাকি কিস্তির সংখ্যা এবং ইনভেন্টরিতে বর্তমান রেডি স্টক বসিয়ে নিন।
+              </p>
+            </div>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+              <span className="font-bold text-teal-800 block">ধাপ ৩ · স্টাফ ও ভ্যান পোর্টাল</span>
+              <p className="text-slate-600 leading-relaxed">
+                প্রত্যেক স্টাফ ও ভ্যান চালকের ইউজার আইডি-পাসওয়ার্ড সেট করে দিন যাতে তারা নিজের ফোনে হিসাব দেখতে পারে।
               </p>
             </div>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
@@ -420,19 +416,15 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
           </div>
           <div className="space-y-2 text-xs text-slate-600">
             <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70">
-              <span className="font-bold text-slate-900 block">১. সুপার অ্যাডমিন (Owner)</span>
+              <span className="font-bold text-slate-900 block">১. মালিক / বস (Boss) ও ম্যানেজার</span>
               <p className="mt-0.5">
-                সব মডিউল, ইউজার তৈরি/বাতিল, ফ্যাক্টরি রিসেট, ডিলিট রিকভারি এবং লাভ-ক্ষতির পূর্ণ নিয়ন্ত্রণ।
+                দৈনিক খাতা, চালান, প্রোডাকশন, বাকি খাতা, স্টাফ বেতন, ভ্যান হিসাব, ব্যয় ও পূর্ণ রিপোর্ট মোবাইল ও পিসি থেকে সহজেই পরিচালনা করা যায়।
               </p>
             </div>
             <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70">
-              <span className="font-bold text-slate-900 block">২. বস (Boss) ও ম্যানেজার (Manager)</span>
+              <span className="font-bold text-slate-900 block">২. স্টাফ অ্যাকাউন্ট (অর্ডার ও স্টক)</span>
               <p className="mt-0.5">
-                দৈনিক খাতা, চালান, প্রোডাকশন, বাকি খাতা, স্টাফ বেতন, ভ্যান হিসাব, ব্যয় ও পূর্ণ রিপোর্ট পরিচালনা। (আপনার বর্তমান রোল:{' '}
-                <span className="font-bold text-blue-900">
-                  {role === 'super_admin' ? 'সুপার অ্যাডমিন' : role === 'manager' ? 'ম্যানেজার/বস' : 'স্টাফ'}
-                </span>
-                )
+                নির্ধারিত পারমিশন অনুযায়ী অর্ডার/চালান তৈরি ও ইনভেন্টরি স্টক আপডেট করতে পারবেন।
               </p>
             </div>
             <div className="p-2.5 rounded-lg border border-blue-200 bg-blue-50/60 flex items-start gap-2">
@@ -551,7 +543,7 @@ export const ReadMeGuideTab: React.FC<ReadMeGuideTabProps> = ({
         <div className="flex items-center gap-2">
           <Landmark className="w-4 h-4 text-slate-700 shrink-0" />
           <span>
-            সকল ডাটা স্বয়ংক্রিয়ভাবে ব্রাউজার ও Supabase ক্লাউডে সংরক্ষিত হয় — মোবাইল ও কম্পিউটার উভয় জায়গায় একই হিসাব দেখাবে।
+            মোবাইল ও কম্পিউটার সব ডিভাইস থেকেই সহজে মেগাল এক্সেসরিজ ERP পরিচালনা ও রিপোর্ট প্রিন্ট করা যায়।
           </span>
         </div>
         <span className="font-semibold text-slate-800">Megal Accessories ERP Guide</span>

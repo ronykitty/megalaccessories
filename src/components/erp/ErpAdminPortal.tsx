@@ -486,7 +486,6 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           {activeTab === 'accounting' && <AccountingCrmTab role={authUser.role} />}
           {activeTab === 'readme' && (
             <ReadMeGuideTab
-              role={authUser.role}
               canAccessSettings={canAccessSettings}
               onNavigateTab={(t) => setActiveTab(t)}
             />
