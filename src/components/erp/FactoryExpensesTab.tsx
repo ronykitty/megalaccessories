@@ -27,7 +27,7 @@ import {
   LOGO_ICON_512,
   WORKSHOP_WORK_TYPES,
 } from '../../data/seedData';
-import type { ExpenseCategory, PaymentMethod, VanDriver } from '../../types';
+import type { ExpenseCategory, PaymentMethod, VanDeliveryLog, VanDriver } from '../../types';
 import {
   compressPhoto,
   formatBDT,
@@ -64,6 +64,7 @@ export const FactoryExpensesTab: React.FC = () => {
     addVanDriver,
     updateVanDriver,
     recordVanDelivery,
+    updateVanDeliveryLog,
     addLoadUnloadEntry,
     addExpense,
     addBankLoan,
@@ -192,6 +193,11 @@ export const FactoryExpensesTab: React.FC = () => {
   const [drvCredShowPass, setDrvCredShowPass] = useState(false);
   const [drvCredSaving, setDrvCredSaving] = useState(false);
   const [drvCredError, setDrvCredError] = useState('');
+  const [editingVanLog, setEditingVanLog] = useState<VanDeliveryLog | null>(null);
+  const [editVanPaidInput, setEditVanPaidInput] = useState('');
+  const [editVanDateInput, setEditVanDateInput] = useState('');
+  const [editVanCourierInput, setEditVanCourierInput] = useState('');
+  const [editVanNoteInput, setEditVanNoteInput] = useState('');
 
   const loadDriverAccounts = useCallback(async () => {
     if (!canManageWorkerAuth || !authToken) return;
@@ -329,13 +335,19 @@ export const FactoryExpensesTab: React.FC = () => {
       : Math.round(dQty * rDouble + sQty * rSingle + sevenQty * r7 + fourQty * r4 + oQty * oRate);
 
   const vanDriverBalances = useMemo(() => {
-    const map = new Map<string, { pieces: number; earned: number; paid: number; unpaid: number }>();
+    const map = new Map<
+      string,
+      { pieces: number; earned: number; advanceTotal: number; paid: number; unpaid: number }
+    >();
     vanDrivers.forEach((d) => {
       const logs = vanLogs.filter((l) => l.driverId === d.id);
       const pieces = logs.reduce((s, l) => s + l.piecesDelivered, 0);
       const earned = logs.reduce((s, l) => s + l.totalWage, 0);
+      const advanceTotal = logs
+        .filter((l) => l.entryType === 'advance')
+        .reduce((s, l) => s + l.paidAmount, 0);
       const paid = logs.reduce((s, l) => s + l.paidAmount, 0);
-      map.set(d.id, { pieces, earned, paid, unpaid: earned - paid });
+      map.set(d.id, { pieces, earned, advanceTotal, paid, unpaid: earned - paid });
     });
     return map;
   }, [vanDrivers, vanLogs]);
@@ -423,7 +435,7 @@ export const FactoryExpensesTab: React.FC = () => {
     if (totalVanPieces <= 0) return;
     const paidNum =
       vanPaidInput.trim() === ''
-        ? calcVanWage
+        ? 0
         : Math.max(0, Number(toEnDigits(vanPaidInput)) || 0);
     recordVanDelivery({
       driverId: selectedDriver.id,
@@ -457,16 +469,19 @@ export const FactoryExpensesTab: React.FC = () => {
     showToast(`${selectedDriver.name}-এর ডেলিভারি হিসাব সংরক্ষিত হয়েছে।`);
   };
 
-  const handleWeeklyClearConfirm = (drv: VanDriver, unpaid: number) => {
-    if (unpaid <= 0) return;
+  const handleWeeklyClearConfirm = (
+    drv: VanDriver,
+    bal: { earned: number; paid: number; unpaid: number }
+  ) => {
+    if (bal.unpaid <= 0) return;
     setConfirmAction({
       kind: 'weekly_clear',
       drv,
-      unpaid,
+      unpaid: bal.unpaid,
       title: 'সাপ্তাহিক ভ্যান বিল ক্লিয়ার করবেন?',
-      message: `${drv.name}-এর বকেয়া বিল পরিশোধ হিসেবে যুক্ত হবে এবং তার পোর্টালে সাথে সাথে দেখাবে।`,
-      detail: `মোট ক্লিয়ার বিল: ${formatBDT(unpaid)} · তারিখ: ${todayBdDate()}`,
-      confirmLabel: 'হ্যাঁ, বিল ক্লিয়ার করুন',
+      message: `${drv.name}-এর কাজের মোট আয় (${formatBDT(bal.earned)}) থেকে অগ্রিম/পরিশোধ (${formatBDT(bal.paid)}) মাইনাস করে নিট পাওনা ${formatBDT(bal.unpaid)} পরিশোধ করা হবে এবং পাওনা ব্যালেন্স ৳0 হয়ে যাবে।`,
+      detail: `নিট ক্লিয়ার: ${formatBDT(bal.unpaid)} · তারিখ: ${todayBdDate()}`,
+      confirmLabel: `হ্যাঁ, ${formatBDT(bal.unpaid)} ক্লিয়ার করুন`,
       tone: 'warning',
     });
   };
@@ -1457,6 +1472,7 @@ export const FactoryExpensesTab: React.FC = () => {
               const bal = vanDriverBalances.get(drv.id) ?? {
                 pieces: 0,
                 earned: 0,
+                advanceTotal: 0,
                 paid: 0,
                 unpaid: 0,
               };
@@ -1530,21 +1546,49 @@ export const FactoryExpensesTab: React.FC = () => {
                     <span>৪" ট্রে: ৳{drv.rate4Inch ?? drv.ratePerPiece}</span>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                    <span className="text-slate-600">
-                      মোট {bal.pieces} পিস · প্রাপ্য {formatBDT(bal.earned)}
-                    </span>
-                    <span
-                      className={`font-mono font-bold ${
-                        bal.unpaid > 0 ? 'text-rose-700' : 'text-emerald-700'
+                  <div className="grid grid-cols-3 gap-1.5 text-[11px] pt-2 border-t border-slate-100">
+                    <div className="bg-slate-50 rounded-lg p-2">
+                      <span className="text-[10px] text-slate-500 block">
+                        কাজ ({bal.pieces} পিস)
+                      </span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatBDT(bal.earned)}
+                      </span>
+                    </div>
+                    <div className="bg-amber-50/70 rounded-lg p-2">
+                      <span className="text-[10px] text-slate-500 block">অগ্রিম/পরিশোধ</span>
+                      <span className="font-mono font-bold text-amber-800">
+                        -{formatBDT(bal.paid)}
+                      </span>
+                    </div>
+                    <div
+                      className={`rounded-lg p-2 ${
+                        bal.unpaid > 0
+                          ? 'bg-rose-50'
+                          : bal.unpaid < 0
+                            ? 'bg-amber-50'
+                            : 'bg-emerald-50'
                       }`}
                     >
-                      {bal.unpaid > 0
-                        ? `বকেয়া: ${formatBDT(bal.unpaid)}`
-                        : bal.unpaid < 0
-                          ? `অগ্রিম: ${formatBDT(Math.abs(bal.unpaid))}`
-                          : 'ক্লিয়ার'}
-                    </span>
+                      <span className="text-[10px] text-slate-600 block">
+                        {bal.unpaid < 0 ? 'অগ্রিম বেশি' : 'নিট পাওনা'}
+                      </span>
+                      <span
+                        className={`font-mono font-bold ${
+                          bal.unpaid > 0
+                            ? 'text-rose-700'
+                            : bal.unpaid < 0
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                        }`}
+                      >
+                        {bal.unpaid > 0
+                          ? formatBDT(bal.unpaid)
+                          : bal.unpaid < 0
+                            ? formatBDT(Math.abs(bal.unpaid))
+                            : '৳0 (ক্লিয়ার)'}
+                      </span>
+                    </div>
                   </div>
 
                   {bal.unpaid > 0 && (
@@ -1552,11 +1596,11 @@ export const FactoryExpensesTab: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleWeeklyClearConfirm(drv, bal.unpaid);
+                        handleWeeklyClearConfirm(drv, bal);
                       }}
                       className="w-full h-9 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold rounded-lg"
                     >
-                      বৃহস্পতিবার সাপ্তাহিক বিল ক্লিয়ার ({formatBDT(bal.unpaid)})
+                      বিল ক্লিয়ার করুন — নিট পাওনা {formatBDT(bal.unpaid)}
                     </button>
                   )}
                 </div>
@@ -1631,10 +1675,24 @@ export const FactoryExpensesTab: React.FC = () => {
                     <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                       {w.info.startDateStr} → {w.info.thuDateStr}
                     </div>
-                    <div className="flex justify-between font-mono text-[11px] mt-2 pt-1.5 border-t border-slate-200">
-                      <span>{w.pieces} পিস</span>
-                      <span className={w.unpaid > 0 ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>
-                        {w.unpaid > 0 ? `বাকি ${formatBDT(w.unpaid)}` : `বিল ${formatBDT(w.earned)}`}
+                    <div className="flex justify-between font-mono text-[11px] mt-2 pt-1.5 border-t border-slate-200 gap-2">
+                      <span className="text-slate-600">
+                        {w.pieces} পিস · আয় {formatBDT(w.earned)}
+                      </span>
+                      <span
+                        className={
+                          w.unpaid > 0
+                            ? 'text-rose-700 font-bold'
+                            : w.unpaid < 0
+                              ? 'text-amber-700 font-bold'
+                              : 'text-emerald-700 font-bold'
+                        }
+                      >
+                        {w.unpaid > 0
+                          ? `পাওনা ${formatBDT(w.unpaid)}`
+                          : w.unpaid < 0
+                            ? `অগ্রিম ${formatBDT(Math.abs(w.unpaid))}`
+                            : 'ক্লিয়ার ৳0'}
                       </span>
                     </div>
                   </button>
@@ -1914,19 +1972,26 @@ export const FactoryExpensesTab: React.FC = () => {
                     </>
                   )}
 
-                  <input
-                    type="number"
-                    min={0}
-                    required={vanEntryType === 'advance'}
-                    placeholder={
-                      vanEntryType === 'advance'
+                  <div>
+                    <label className="text-[11px] font-medium text-slate-600 block mb-1">
+                      {vanEntryType === 'advance'
                         ? 'অগ্রিম টাকার পরিমাণ (৳)'
-                        : `পরিশোধ (খালি রাখলে ৳${calcVanWage}, বাকি রাখলে কম লিখুন বা 0)`
-                    }
-                    value={vanPaidInput}
-                    onChange={(e) => setVanPaidInput(e.target.value)}
-                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
-                  />
+                        : 'তাৎক্ষণিক নগদ পরিশোধ (ঐচ্ছিক — খালি রাখলে বকেয়া বিলে যোগ হবে)'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      required={vanEntryType === 'advance'}
+                      placeholder={
+                        vanEntryType === 'advance'
+                          ? 'যেমন: 500'
+                          : 'খালি রাখলে ৳0 পরিশোধ (সাপ্তাহিক বিলে যোগ হবে)'
+                      }
+                      value={vanPaidInput}
+                      onChange={(e) => setVanPaidInput(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
                   <input
                     placeholder="নোট"
                     value={vanNote}
@@ -2058,10 +2123,40 @@ export const FactoryExpensesTab: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold">
-                            {formatBDT(l.totalWage)}
+                            {l.entryType === 'delivery' ? formatBDT(l.totalWage) : '—'}
                           </td>
-                          <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-semibold whitespace-nowrap">
-                            {formatBDT(l.paidAmount)}
+                          <td className="py-2.5 px-4 text-right font-mono font-semibold whitespace-nowrap">
+                            <span
+                              className={
+                                l.entryType === 'advance'
+                                  ? 'text-amber-700'
+                                  : l.paidAmount > 0
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-500'
+                              }
+                            >
+                              {l.entryType === 'advance'
+                                ? `-${formatBDT(l.paidAmount)} (অগ্রিম)`
+                                : l.entryType === 'weekly_clear'
+                                  ? `${formatBDT(l.paidAmount)} (ক্লিয়ার)`
+                                  : l.paidAmount > 0
+                                    ? formatBDT(l.paidAmount)
+                                    : 'বকেয়া (৳0)'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingVanLog(l);
+                                setEditVanPaidInput(String(l.paidAmount));
+                                setEditVanDateInput(l.date);
+                                setEditVanCourierInput(l.courierLocation || '');
+                                setEditVanNoteInput(l.note || '');
+                              }}
+                              title="পরিশোধ বা নোট সংশোধন করুন"
+                              className="inline-flex items-center justify-center ml-2 p-1 text-slate-400 hover:text-blue-700 rounded"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
                             {renderDeleteButton('van_log', l.id)}
                           </td>
                         </tr>
@@ -2072,6 +2167,124 @@ export const FactoryExpensesTab: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Edit Van Delivery Log Modal */}
+          {editingVanLog && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+              onClick={() => setEditingVanLog(null)}
+            >
+              <div
+                className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-5 space-y-3 my-auto text-xs"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">ভ্যান হিসাব সংশোধন করুন</h3>
+                    <p className="text-[11px] text-slate-500">
+                      {editingVanLog.driverName} ·{' '}
+                      {editingVanLog.entryType === 'advance'
+                        ? 'অগ্রিম গ্রহণ'
+                        : editingVanLog.entryType === 'weekly_clear'
+                          ? 'বিল ক্লিয়ার'
+                          : `ডেলিভারি ${editingVanLog.piecesDelivered} পিস (আয় ${formatBDT(editingVanLog.totalWage)})`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingVanLog(null)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const nextPaid = Math.max(0, Number(toEnDigits(editVanPaidInput)) || 0);
+                    updateVanDeliveryLog(editingVanLog.id, {
+                      paidAmount: nextPaid,
+                      date: editVanDateInput || editingVanLog.date,
+                      courierLocation: editVanCourierInput.trim() || undefined,
+                      note: editVanNoteInput.trim(),
+                    });
+                    setEditingVanLog(null);
+                    showToast('ভ্যান হিসাব আপডেট করা হয়েছে।');
+                  }}
+                  className="space-y-2.5"
+                >
+                  <div>
+                    <label className="text-slate-600 font-medium block mb-1">
+                      {editingVanLog.entryType === 'advance'
+                        ? 'অগ্রিম টাকার পরিমাণ (৳)'
+                        : 'নগদ পরিশোধ / গ্রহণ (বকেয়া রাখতে 0 লিখুন)'}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        value={editVanPaidInput}
+                        onChange={(e) => setEditVanPaidInput(e.target.value)}
+                        className="flex-1 h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                      />
+                      {editingVanLog.entryType === 'delivery' && (
+                        <button
+                          type="button"
+                          onClick={() => setEditVanPaidInput('0')}
+                          className="h-9 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded-lg"
+                        >
+                          বকেয়া (৳0) করুন
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-slate-600 font-medium block mb-1">তারিখ</label>
+                    <input
+                      type="date"
+                      value={editVanDateInput}
+                      onChange={(e) => setEditVanDateInput(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  {editingVanLog.entryType === 'delivery' && (
+                    <div>
+                      <label className="text-slate-600 font-medium block mb-1">কুরিয়ার / স্থান</label>
+                      <input
+                        value={editVanCourierInput}
+                        onChange={(e) => setEditVanCourierInput(e.target.value)}
+                        className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="text-slate-600 font-medium block mb-1">নোট</label>
+                    <input
+                      value={editVanNoteInput}
+                      onChange={(e) => setEditVanNoteInput(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingVanLog(null)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+                    >
+                      আপডেট সেভ করুন
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
 
           {/* Van Driver Portal Login ID & Password Modal */}
           {credModalDriver && canManageWorkerAuth && (

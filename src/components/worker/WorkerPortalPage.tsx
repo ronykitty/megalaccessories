@@ -284,10 +284,15 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   const driverOverallTotals = useMemo(() => {
     const totalPieces = driverAllLogs.reduce((s, l) => s + l.piecesDelivered, 0);
     const totalWage = driverAllLogs.reduce((s, l) => s + l.totalWage, 0);
+    const advanceTotal = driverAllLogs
+      .filter((l) => l.entryType === 'advance')
+      .reduce((s, l) => s + l.paidAmount, 0);
     const totalPaid = driverAllLogs.reduce((s, l) => s + l.paidAmount, 0);
     return {
       totalPieces,
       totalWage,
+      advanceTotal,
+      cashClearedTotal: totalPaid - advanceTotal,
       totalPaid,
       netDue: totalWage - totalPaid,
       logsCount: driverAllLogs.length,
@@ -363,11 +368,16 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   const driverSummary = useMemo(() => {
     const totalPieces = driverFilteredLogs.reduce((s, l) => s + l.piecesDelivered, 0);
     const totalWage = driverFilteredLogs.reduce((s, l) => s + l.totalWage, 0);
+    const advanceTotal = driverFilteredLogs
+      .filter((l) => l.entryType === 'advance')
+      .reduce((s, l) => s + l.paidAmount, 0);
     const totalPaid = driverFilteredLogs.reduce((s, l) => s + l.paidAmount, 0);
     const netDue = totalWage - totalPaid;
     return {
       totalPieces,
       totalWage,
+      advanceTotal,
+      cashClearedTotal: totalPaid - advanceTotal,
       totalPaid,
       netDue,
       logsCount: driverFilteredLogs.length,
@@ -1050,9 +1060,13 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[11px] text-blue-200">মোট নিট পাওনা</div>
+                  <div className="text-[11px] text-blue-200">
+                    {driverOverallTotals.netDue < 0 ? 'অগ্রিম বেশি নেওয়া' : 'মোট নিট পাওনা'}
+                  </div>
                   <div className="text-xl sm:text-2xl font-bold tabular-nums">
-                    {formatBDT(driverOverallTotals.netDue)}
+                    {driverOverallTotals.netDue < 0
+                      ? formatBDT(Math.abs(driverOverallTotals.netDue))
+                      : formatBDT(driverOverallTotals.netDue)}
                   </div>
                 </div>
               </div>
@@ -1068,9 +1082,9 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-blue-200 block">সর্বমোট গ্রহণ</span>
+                  <span className="text-[10px] text-blue-200 block">অগ্রিম / পরিশোধ (-)</span>
                   <span className="font-bold text-amber-300">
-                    {formatBDT(driverOverallTotals.totalPaid)}
+                    -{formatBDT(driverOverallTotals.totalPaid)}
                   </span>
                 </div>
               </div>
@@ -1218,20 +1232,31 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
               </div>
 
               <div className="bg-white border border-slate-200 rounded-2xl p-4">
-                <div className="text-[11px] text-slate-500">নগদ / অগ্রিম গ্রহণ</div>
+                <div className="text-[11px] text-slate-500">অগ্রিম ও পরিশোধ (-)</div>
                 <div className="text-xl font-bold text-rose-700 tabular-nums mt-1">
-                  {formatBDT(driverSummary.totalPaid)}
+                  -{formatBDT(driverSummary.totalPaid)}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">গৃহীত পেমেন্ট</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  অগ্রিম {formatBDT(driverSummary.advanceTotal)} · পরিশোধ{' '}
+                  {formatBDT(driverSummary.cashClearedTotal)}
+                </div>
               </div>
 
               <div className="bg-blue-950 text-white rounded-2xl p-4">
-                <div className="text-[11px] text-blue-200">নিট বকেয়া পাওনা</div>
+                <div className="text-[11px] text-blue-200">
+                  {driverSummary.netDue < 0 ? 'অগ্রিম সমন্বয়যোগ্য' : 'নিট পাওনা ব্যালেন্স'}
+                </div>
                 <div className="text-xl font-bold tabular-nums mt-1">
-                  {formatBDT(driverSummary.netDue)}
+                  {driverSummary.netDue < 0
+                    ? formatBDT(Math.abs(driverSummary.netDue))
+                    : formatBDT(driverSummary.netDue)}
                 </div>
                 <div className="text-[11px] text-blue-200 mt-0.5">
-                  {driverSummary.netDue >= 0 ? 'ম্যানেজার থেকে প্রাপ্য' : 'অগ্রিম সমন্বয়যোগ্য'}
+                  {driverSummary.netDue > 0
+                    ? 'মোট আয় থেকে অগ্রিম বাদে প্রাপ্য'
+                    : driverSummary.netDue === 0
+                      ? 'সব হিসাব ক্লিয়ার / পরিশোধিত (৳0)'
+                      : 'অগ্রিম বেশি নেওয়া — পরবর্তী কাজ থেকে সমন্বয় হবে'}
                 </div>
               </div>
             </div>
@@ -1266,16 +1291,24 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                       <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                         {wk.info.startDateStr} → {wk.info.thuDateStr}
                       </div>
-                      <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
+                      <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs tabular-nums">
                         <span className="text-emerald-700 font-semibold">
-                          আয় {formatBDT(wk.totalWage)}
+                          আয় {formatBDT(wk.totalWage)} · গ্রহণ -{formatBDT(wk.paid)}
                         </span>
                         <span
                           className={`font-bold ${
-                            wk.due > 0 ? 'text-amber-700' : 'text-slate-700'
+                            wk.due > 0
+                              ? 'text-blue-900'
+                              : wk.due < 0
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
                           }`}
                         >
-                          বকেয়া {formatBDT(wk.due)}
+                          {wk.due > 0
+                            ? `পাওনা ${formatBDT(wk.due)}`
+                            : wk.due < 0
+                              ? `অগ্রিম ${formatBDT(Math.abs(wk.due))}`
+                              : 'ক্লিয়ার ৳0'}
                         </span>
                       </div>
                     </button>
@@ -1340,12 +1373,34 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                           </div>
 
                           <div className="text-right tabular-nums shrink-0">
-                            <div className="text-xs font-bold text-emerald-700">
-                              আয়: {formatBDT(log.totalWage)}
-                            </div>
-                            <div className="text-[11px] text-rose-700 font-semibold">
-                              গ্রহণ: {formatBDT(log.paidAmount)}
-                            </div>
+                            {log.entryType === 'advance' ? (
+                              <>
+                                <div className="text-xs font-bold text-amber-700">
+                                  অগ্রিম: -{formatBDT(log.paidAmount)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">আয় থেকে মাইনাস</div>
+                              </>
+                            ) : log.entryType === 'weekly_clear' ? (
+                              <>
+                                <div className="text-xs font-bold text-emerald-700">
+                                  বিল ক্লিয়ার: -{formatBDT(log.paidAmount)}
+                                </div>
+                                <div className="text-[11px] text-slate-500">সাপ্তাহিক পরিশোধ</div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-xs font-bold text-emerald-700">
+                                  আয়: +{formatBDT(log.totalWage)}
+                                </div>
+                                {log.paidAmount > 0 ? (
+                                  <div className="text-[11px] text-rose-700 font-semibold">
+                                    নগদ গ্রহণ: -{formatBDT(log.paidAmount)}
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] text-slate-500">সাপ্তাহিক বিলে যোগ</div>
+                                )}
+                              </>
+                            )}
                           </div>
                         </div>
 

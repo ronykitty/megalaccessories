@@ -322,6 +322,10 @@ interface StoreContextValue extends PersistedState {
   addVanDriver: (driver: Omit<VanDriver, 'id'>) => void;
   updateVanDriver: (id: string, patch: Partial<VanDriver>) => void;
   recordVanDelivery: (input: Omit<VanDeliveryLog, 'id' | 'recordedBy' | 'createdAt'>) => void;
+  updateVanDeliveryLog: (
+    id: string,
+    patch: Partial<Pick<VanDeliveryLog, 'paidAmount' | 'date' | 'courierLocation' | 'note'>>
+  ) => void;
   addBankLoan: (loan: Omit<BankLoan, 'id'>) => void;
   recordLoanPayment: (
     loanId: string,
@@ -1762,6 +1766,38 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
+  const updateVanDeliveryLog = useCallback(
+    (
+      id: string,
+      patch: Partial<Pick<VanDeliveryLog, 'paidAmount' | 'date' | 'courierLocation' | 'note'>>
+    ) => {
+      setState((prev) => {
+        const target = prev.vanLogs.find((v) => v.id === id);
+        if (!target) return prev;
+        const nextPaid =
+          patch.paidAmount !== undefined ? Math.max(0, patch.paidAmount) : target.paidAmount;
+        return {
+          ...prev,
+          vanLogs: prev.vanLogs.map((v) =>
+            v.id === id
+              ? {
+                  ...v,
+                  ...patch,
+                  paidAmount: nextPaid,
+                }
+              : v
+          ),
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'ভ্যান হিসাব সংশোধন',
+            `${target.driverName}: পরিশোধ ৳${target.paidAmount} → ৳${nextPaid}`
+          ),
+        };
+      });
+    },
+    []
+  );
+
   // Load/Unload Labor Entry (evenly credits selected staff ledger)
   const addLoadUnloadEntry = useCallback(
     (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => {
@@ -2918,6 +2954,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         addVanDriver,
         updateVanDriver,
         recordVanDelivery,
+        updateVanDeliveryLog,
         addBankLoan,
         recordLoanPayment,
         addLoadUnloadEntry,
