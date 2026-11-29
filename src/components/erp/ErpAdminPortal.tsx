@@ -9,6 +9,7 @@ import {
   EyeOff,
   Factory,
   FileSpreadsheet,
+  HelpCircle,
   LogOut,
   Menu,
   NotebookPen,
@@ -29,6 +30,7 @@ import { FactoryExpensesTab } from './FactoryExpensesTab';
 import { InventoryTab } from './InventoryTab';
 import { PosOrdersTab } from './PosOrdersTab';
 import { ProductionMakingTab } from './ProductionMakingTab';
+import { ReadMeGuideTab } from './ReadMeGuideTab';
 import { SettingsDiagnosticsTab } from './SettingsDiagnosticsTab';
 import { StaffPayrollTab } from './StaffPayrollTab';
 
@@ -46,6 +48,7 @@ type ErpTab =
   | 'staff'
   | 'factory'
   | 'accounting'
+  | 'readme'
   | 'settings';
 
 export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStorefront }) => {
@@ -231,6 +234,11 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
       icon: <FileSpreadsheet className="w-4 h-4" />,
     },
     {
+      id: 'readme',
+      label: 'রিড মি (ব্যবহার গাইড)',
+      icon: <HelpCircle className="w-4 h-4" />,
+    },
+    {
       id: 'settings',
       label: 'সেটিংস, এক্সেস ও ফ্যাক্টরি রিসেট',
       icon: <Settings className="w-4 h-4" />,
@@ -337,6 +345,18 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('readme')}
+              className={`h-9 px-2.5 sm:px-3 border text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap ${
+                activeTab === 'readme'
+                  ? 'bg-blue-950 text-white border-blue-950'
+                  : 'bg-blue-50 hover:bg-blue-100 text-blue-900 border-blue-200'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>রিড মি</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('daily_khata')}
@@ -464,6 +484,13 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           {activeTab === 'staff' && <StaffPayrollTab />}
           {activeTab === 'factory' && <FactoryExpensesTab />}
           {activeTab === 'accounting' && <AccountingCrmTab role={authUser.role} />}
+          {activeTab === 'readme' && (
+            <ReadMeGuideTab
+              role={authUser.role}
+              canAccessSettings={canAccessSettings}
+              onNavigateTab={(t) => setActiveTab(t)}
+            />
+          )}
           {activeTab === 'settings' && canAccessSettings && <SettingsDiagnosticsTab />}
         </main>
       </div>
