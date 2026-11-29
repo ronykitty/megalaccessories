@@ -319,24 +319,24 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-label="মেনু"
-              className="lg:hidden w-10 h-10 flex items-center justify-center rounded-lg border border-slate-200 text-slate-700"
+              className="lg:hidden w-10 h-10 shrink-0 flex items-center justify-center rounded-lg border border-slate-200 text-slate-700"
             >
               {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
             <div className="text-xs sm:text-sm text-slate-500 truncate">
-              <span>{settings.shopNameBn}</span>
-              <span className="mx-2 text-slate-300">/</span>
+              <span className="hidden sm:inline">{settings.shopNameBn}</span>
+              <span className="hidden sm:inline mx-2 text-slate-300">/</span>
               <span className="font-semibold text-slate-900">{currentTitle}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('daily_khata')}
@@ -361,16 +361,53 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
             <button
               type="button"
               onClick={() => setActiveTab('pos')}
-              className="h-9 px-3.5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg whitespace-nowrap"
+              className="h-9 sm:h-9 px-3 sm:px-3.5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg whitespace-nowrap"
             >
-              + নতুন অর্ডার / চালান
+              + অর্ডার / চালান
             </button>
           </div>
         </header>
 
+        {/* Sticky Horizontal Quick-Tab Strip for Mobile & Tablet */}
+        <nav
+          aria-label="মোবাইল কুইক নেভিগেশন"
+          className="lg:hidden sticky top-16 z-20 bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto"
+        >
+          {visibleNav.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileNavOpen(false);
+                }}
+                className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors ${
+                  active
+                    ? 'bg-blue-950 text-white border-blue-950'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
         {/* Mobile Drawer */}
         {mobileNavOpen && (
-          <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-1">
+          <div className="lg:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-1.5 shadow-sm">
+            <div className="pb-2 mb-1 border-b border-slate-100 flex items-center justify-between text-xs">
+              <div>
+                <span className="font-bold text-slate-900 block">{authUser.name}</span>
+                <span className="font-mono text-[11px] text-slate-500">{authUser.email}</span>
+              </div>
+              <span className="px-2 py-1 rounded bg-blue-50 text-blue-900 font-semibold text-[11px]">
+                {isSuperAdmin ? 'সুপার অ্যাডমিন' : authUser.role === 'manager' ? 'ম্যানেজার' : 'স্টাফ'}
+              </span>
+            </div>
             {visibleNav.map((item) => (
               <button
                 key={item.id}
@@ -379,8 +416,8 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
                   setActiveTab(item.id);
                   setMobileNavOpen(false);
                 }}
-                className={`w-full h-10 px-3 rounded-lg text-xs font-semibold flex items-center gap-2.5 ${
-                  activeTab === item.id ? 'bg-blue-950 text-white' : 'text-slate-700'
+                className={`w-full h-11 px-3 rounded-lg text-xs font-semibold flex items-center gap-2.5 ${
+                  activeTab === item.id ? 'bg-blue-950 text-white' : 'text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 {item.icon}
@@ -390,21 +427,21 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
             <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2">
               <a
                 href="/staff"
-                className="flex-1 h-9 border border-blue-200 bg-blue-50 text-blue-900 rounded-lg text-xs font-medium flex items-center justify-center"
+                className="flex-1 h-10 border border-blue-200 bg-blue-50 text-blue-900 rounded-lg text-xs font-medium flex items-center justify-center"
               >
                 স্টাফ পোর্টাল
               </a>
               <button
                 type="button"
                 onClick={onNavigateStorefront}
-                className="flex-1 h-9 border border-slate-300 rounded-lg text-xs font-medium"
+                className="flex-1 h-10 border border-slate-300 rounded-lg text-xs font-medium"
               >
                 স্টোরফ্রন্ট
               </button>
               <button
                 type="button"
                 onClick={logout}
-                className="flex-1 h-9 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium"
+                className="flex-1 h-10 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium"
               >
                 লগআউট
               </button>
@@ -412,7 +449,7 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
           {activeTab === 'overview' && (
             <ErpOverviewTab
               role={authUser.role}

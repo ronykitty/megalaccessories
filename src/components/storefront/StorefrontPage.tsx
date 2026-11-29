@@ -15,7 +15,7 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { LOGO_FULL_TRANSPARENT, LOGO_HORIZONTAL } from '../../data/seedData';
 import type { Product, ProductCategory } from '../../types';
-import { formatBDT, formatDateShort, trackMarketingEvent } from '../../utils/format';
+import { formatBDT, formatDateShort, formatWhatsAppHref, trackMarketingEvent } from '../../utils/format';
 import { CartDrawer } from './CartDrawer';
 import { OrderTrackerModal } from './OrderTrackerModal';
 import { ProductDetailModal } from './ProductDetailModal';
@@ -516,9 +516,10 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
                 <div>bKash / Nagad: {settings.bkashNumber}</div>
               </div>
               <a
-                href={`https://wa.me/88${settings.managerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
+                href={formatWhatsAppHref(
+                  settings.whatsapp || settings.managerPhone || '8801732749302',
                   'আসসালামু আলাইকুম মেগাল এক্সেসরিজ, আমি ক্যাসিং ও অটো পার্টসের পাইকারি রেট জানতে চাই।'
-                )}`}
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full h-11 bg-blue-900 hover:bg-blue-950 text-white text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors"
@@ -625,7 +626,14 @@ export const StorefrontPage: React.FC<StorefrontPageProps> = ({
                 <a href={settings.instagramUrl} target="_blank" rel="noreferrer" className="hover:text-slate-900 underline underline-offset-4">
                   Instagram
                 </a>
-                <a href={`https://wa.me/${settings.whatsapp}`} target="_blank" rel="noreferrer" className="hover:text-slate-900 underline underline-offset-4">
+                <a
+                  href={formatWhatsAppHref(
+                    settings.whatsapp || settings.managerPhone || '8801732749302'
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:text-slate-900 underline underline-offset-4"
+                >
                   WhatsApp
                 </a>
               </div>

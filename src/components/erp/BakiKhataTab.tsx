@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS } from '../../data/seedData';
-import type { PaymentMethod } from '../../types';
-import { formatBDT, normalizeBdPhone, toEnDigits } from '../../utils/format';
+import type { BakiTransaction, PaymentMethod } from '../../types';
+import { formatBDT, normalizeBdPhone, toEnDigits, todayBdDate } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 const PAYMENT_CHANNELS: PaymentMethod[] = [
   'Cash',
@@ -45,7 +46,7 @@ export const BakiKhataTab: React.FC = () => {
   const [senderNumber, setSenderNumber] = useState('');
   const [trxId, setTrxId] = useState('');
   const [note, setNote] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => todayBdDate());
   const [feedback, setFeedback] = useState('');
 
   // Collect Baki Form
@@ -55,8 +56,14 @@ export const BakiKhataTab: React.FC = () => {
   const [collectSenderNumber, setCollectSenderNumber] = useState('');
   const [collectTrxId, setCollectTrxId] = useState('');
   const [collectNote, setCollectNote] = useState('');
-  const [collectDate, setCollectDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [collectDate, setCollectDate] = useState(() => todayBdDate());
+  const [confirmDeleteTxn, setConfirmDeleteTxn] = useState<BakiTransaction | null>(null);
+
+  useEffect(() => {
+    if (customers.length > 0 && !customers.some((c) => c.id === selectedCustId)) {
+      setSelectedCustId(customers[0].id);
+    }
+  }, [customers, selectedCustId]);
 
   const totalMarketBaki = useMemo(
     () => customers.reduce((s, c) => s + c.bakiBalance, 0),
@@ -236,7 +243,7 @@ export const BakiKhataTab: React.FC = () => {
                 onChange={(e) => setDesc(e.target.value)}
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
               />
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">কোয়ান্টিটি</span>
                   <input
@@ -270,7 +277,7 @@ export const BakiKhataTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">জমা (৳)</span>
                   <input
@@ -578,37 +585,16 @@ export const BakiKhataTab: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      {canDelete &&
-                        (confirmDeleteId === t.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                archiveAndDeleteRecord('baki_txn', t.id);
-                                setConfirmDeleteId(null);
-                              }}
-                              className="px-2 py-1 bg-rose-700 text-white rounded text-[10px] font-semibold"
-                            >
-                              নিশ্চিত
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-1.5 py-1 border border-slate-300 rounded text-[10px]"
-                            >
-                              না
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(t.id)}
-                            title="আর্কাইভ ডিলিট"
-                            className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        ))}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTxn(t)}
+                          title="আর্কাইভ ডিলিট"
+                          className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -617,6 +603,26 @@ export const BakiKhataTab: React.FC = () => {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmDeleteTxn)}
+        title="বাকি খাতার লেনদেন ডিলিট করবেন?"
+        message="ডিলিট করলে এই লেনদেন এবং কাস্টমারের বকেয়া হিসাব সমন্বয় হবে এবং রিকভারি আর্কাইভে জমা থাকবে।"
+        detail={
+          confirmDeleteTxn
+            ? `${confirmDeleteTxn.customerName} · ${confirmDeleteTxn.description} (${formatBDT(confirmDeleteTxn.type === 'sale_due' ? confirmDeleteTxn.totalAmount : confirmDeleteTxn.paidAmount)})`
+            : undefined
+        }
+        confirmLabel="হ্যাঁ, ডিলিট করুন"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDeleteTxn) {
+            archiveAndDeleteRecord('baki_txn', confirmDeleteTxn.id);
+          }
+          setConfirmDeleteTxn(null);
+        }}
+        onCancel={() => setConfirmDeleteTxn(null)}
+      />
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -9,7 +9,8 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS, LOGO_HORIZONTAL, MACHINE_LIST } from '../../data/seedData';
 import type { ExpenseCategory, PaymentMethod } from '../../types';
-import { formatBDT, toEnDigits } from '../../utils/format';
+import { formatBDT, isoToBdDate, toEnDigits, todayBdDate } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 type CollectionMode = 'baki_party' | 'making_party' | 'owner_deposit' | 'haolat_in';
 
@@ -216,11 +217,12 @@ export const DailyKhataTab: React.FC = () => {
     authUser?.role === 'manager' ||
     Boolean(authUser?.permissions?.canDelete);
 
-  const [khataDate, setKhataDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [khataDate, setKhataDate] = useState(() => todayBdDate());
   const [feedback, setFeedback] = useState('');
   const [confirmDel, setConfirmDel] = useState<{
     type: 'daily_cash_in' | 'expense';
     id: string;
+    label: string;
   } | null>(null);
 
   // Left: Collection State
@@ -254,6 +256,36 @@ export const DailyKhataTab: React.FC = () => {
   const [loanSelId, setLoanSelId] = useState(() => bankLoans[0]?.id ?? '');
   const [luParty, setLuParty] = useState('');
   const [luQtyInput, setLuQtyInput] = useState('100');
+
+  useEffect(() => {
+    if (customers.length > 0 && !customers.some((c) => c.id === colPartyId)) {
+      setColPartyId(customers[0].id);
+    }
+  }, [customers, colPartyId]);
+
+  useEffect(() => {
+    if (makingOrders.length > 0 && !makingOrders.some((m) => m.id === colMakingId)) {
+      setColMakingId(makingOrders[0].id);
+    }
+  }, [makingOrders, colMakingId]);
+
+  useEffect(() => {
+    if (staffMembers.length > 0 && !staffMembers.some((s) => s.id === staffSelId)) {
+      setStaffSelId(staffMembers[0].id);
+    }
+  }, [staffMembers, staffSelId]);
+
+  useEffect(() => {
+    if (suppliers.length > 0 && !suppliers.some((s) => s.id === supSelId)) {
+      setSupSelId(suppliers[0].id);
+    }
+  }, [suppliers, supSelId]);
+
+  useEffect(() => {
+    if (bankLoans.length > 0 && !bankLoans.some((l) => l.id === loanSelId)) {
+      setLoanSelId(bankLoans[0].id);
+    }
+  }, [bankLoans, loanSelId]);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -420,7 +452,7 @@ export const DailyKhataTab: React.FC = () => {
         (o) =>
           o.status !== 'Cancelled' &&
           o.status !== 'Returned' &&
-          o.createdAt.startsWith(khataDate) &&
+          isoToBdDate(o.createdAt) === khataDate &&
           o.paidAmount > 0
       )
       .forEach((o) => {
@@ -1009,7 +1041,7 @@ export const DailyKhataTab: React.FC = () => {
       </div>
 
       {/* Printable & Live Two-Page Daily Khata Ledger Sheet */}
-      <div id="print-sheet" className="print-a4 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+      <div id="print-sheet" className="print-a4 bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-slate-900 pb-3">
           <div className="flex items-center gap-3">
             <img
@@ -1060,37 +1092,20 @@ export const DailyKhataTab: React.FC = () => {
                     <div className="flex items-center gap-1.5 font-mono font-bold text-emerald-700 whitespace-nowrap">
                       +{formatBDT(c.amount)}
                       {canDelete && c.deletableCashInId && (
-                        confirmDel?.id === c.deletableCashInId ? (
-                          <span className="no-print inline-flex gap-1 ml-1 font-sans font-normal">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                archiveAndDeleteRecord('daily_cash_in', c.deletableCashInId!);
-                                setConfirmDel(null);
-                              }}
-                              className="px-1.5 py-0.5 bg-rose-700 text-white rounded text-[10px]"
-                            >
-                              হ্যাঁ
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDel(null)}
-                              className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
-                            >
-                              না
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmDel({ type: 'daily_cash_in', id: c.deletableCashInId! })
-                            }
-                            className="no-print p-1 text-rose-600 hover:bg-rose-50 rounded"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDel({
+                              type: 'daily_cash_in',
+                              id: c.deletableCashInId!,
+                              label: `${c.party} (+${formatBDT(c.amount)})`,
+                            })
+                          }
+                          title="আর্কাইভ ডিলিট"
+                          className="no-print p-1.5 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -1123,37 +1138,20 @@ export const DailyKhataTab: React.FC = () => {
                     <div className="flex items-center gap-1.5 font-mono font-bold text-rose-700 whitespace-nowrap">
                       -{formatBDT(o.amount)}
                       {canDelete && o.deletableExpenseId && (
-                        confirmDel?.id === o.deletableExpenseId ? (
-                          <span className="no-print inline-flex gap-1 ml-1 font-sans font-normal">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                archiveAndDeleteRecord('expense', o.deletableExpenseId!);
-                                setConfirmDel(null);
-                              }}
-                              className="px-1.5 py-0.5 bg-rose-700 text-white rounded text-[10px]"
-                            >
-                              হ্যাঁ
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDel(null)}
-                              className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
-                            >
-                              না
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConfirmDel({ type: 'expense', id: o.deletableExpenseId! })
-                            }
-                            className="no-print p-1 text-rose-600 hover:bg-rose-50 rounded"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmDel({
+                              type: 'expense',
+                              id: o.deletableExpenseId!,
+                              label: `${o.title} (-${formatBDT(o.amount)})`,
+                            })
+                          }
+                          title="আর্কাইভ ডিলিট"
+                          className="no-print p-1.5 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -1163,6 +1161,26 @@ export const DailyKhataTab: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmDel)}
+        title={
+          confirmDel?.type === 'daily_cash_in'
+            ? 'কালেকশন এন্ট্রি মুছবেন?'
+            : 'দৈনিক খরচের এন্ট্রি মুছবেন?'
+        }
+        message="ডিলিট করলে এই এন্ট্রি হিসাব থেকে বাদ যাবে এবং রিকভারি আর্কাইভে জমা থাকবে।"
+        detail={confirmDel?.label}
+        confirmLabel="হ্যাঁ, ডিলিট করুন"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDel) {
+            archiveAndDeleteRecord(confirmDel.type, confirmDel.id);
+          }
+          setConfirmDel(null);
+        }}
+        onCancel={() => setConfirmDel(null)}
+      />
     </div>
   );
 };

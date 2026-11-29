@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  CheckCircle2,
+  ClipboardList,
   ImagePlus,
   PackagePlus,
   Plus,
@@ -19,9 +21,10 @@ import type {
   UnitType,
   UserRole,
 } from '../../types';
-import { formatBDT, formatDateTime } from '../../utils/format';
+import { formatBDT, formatDateTime, toEnDigits } from '../../utils/format';
 import { ProductImage } from '../storefront/ProductImage';
 import { BulkPhotoStudioModal } from './BulkPhotoStudioModal';
+import { ConfirmModal } from './ConfirmModal';
 
 interface InventoryTabProps {
   role: UserRole;
@@ -55,14 +58,33 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
     updateProduct,
     deleteProduct,
     recordStockMovement,
+    recordOpeningStockBatch,
+    archiveAndDeleteRecord,
   } = useStore();
 
   const canViewCost = role === 'super_admin' || role === 'manager';
-  const canDelete = role === 'super_admin' || Boolean(authUser?.permissions?.canDelete);
+  const canDelete =
+    role === 'super_admin' ||
+    role === 'manager' ||
+    Boolean(authUser?.permissions?.canDelete);
 
-  const [subTab, setSubTab] = useState<'catalog' | 'stock_in' | 'wastage' | 'restock'>('catalog');
+  const [subTab, setSubTab] = useState<'catalog' | 'opening_stock' | 'stock_in' | 'wastage' | 'restock'>('catalog');
   const [search, setSearch] = useState('');
   const [studioOpen, setStudioOpen] = useState(false);
+
+  // Confirm delete modal target
+  const [confirmTarget, setConfirmTarget] = useState<{
+    kind: 'product' | 'movement';
+    id: string;
+    label: string;
+    detail?: string;
+  } | null>(null);
+
+  // Opening stock batch state
+  const [openingMode, setOpeningMode] = useState<'set' | 'add'>('set');
+  const [openingInputs, setOpeningInputs] = useState<Record<string, string>>({});
+  const [openingNote, setOpeningNote] = useState('পূর্বের মজুদ / ওপেনিং স্টক (লাইভ শুরুর পূর্বে)');
+  const [openingFeedback, setOpeningFeedback] = useState('');
 
   // Add / Edit Product Modal
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -107,6 +129,22 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
   const [outQty, setOutQty] = useState(1);
   const [outNote, setOutNote] = useState('');
   const [outFeedback, setOutFeedback] = useState('');
+
+  useEffect(() => {
+    if (suppliers.length > 0 && !suppliers.some((s) => s.id === inSupplierId)) {
+      setInSupplierId(suppliers[0].id);
+    }
+  }, [suppliers, inSupplierId]);
+
+  useEffect(() => {
+    if (products.length > 0 && !products.some((p) => p.id === inProductId)) {
+      setInProductId(products[0].id);
+      setInUnitCost(products[0].purchaseCost);
+    }
+    if (products.length > 0 && !products.some((p) => p.id === outProductId)) {
+      setOutProductId(products[0].id);
+    }
+  }, [products, inProductId, outProductId]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -350,6 +388,36 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
     if (res.ok) setOutNote('');
   };
 
+  const handleSaveOpeningStock = (e: React.FormEvent) => {
+    e.preventDefault();
+    const entries = products
+      .map((p) => {
+        const raw = (openingInputs[p.id] ?? '').trim();
+        if (raw === '') return null;
+        const val = Math.max(0, Math.round(Number(toEnDigits(raw))));
+        if (!Number.isFinite(val)) return null;
+        return {
+          productId: p.id,
+          qty: val,
+          mode: openingMode,
+          note: openingNote.trim() || 'পূর্বের মজুদ / ওপেনিং স্টক',
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (entries.length === 0) {
+      setOpeningFeedback('কমপক্ষে একটি পণ্যের পূর্বের মজুদের পরিমাণ লিখুন।');
+      return;
+    }
+
+    const updatedCount = recordOpeningStockBatch(entries);
+    setOpeningInputs({});
+    setOpeningFeedback(
+      `${updatedCount} টি পণ্যের পূর্বের মজুদ সফলভাবে সংরক্ষণ হয়েছে (সাপ্লায়ার বা ক্যাশ হিসাবে কোনো প্রভাব ফেলেনি)।`
+    );
+    setTimeout(() => setOpeningFeedback(''), 5000);
+  };
+
   const restockSuggestions = useMemo(() => {
     return products
       .filter((p) => p.active && p.stockQty <= p.stockAlertThreshold * 1.4)
@@ -408,6 +476,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
         {(
           [
             { id: 'catalog', label: 'প্রোডাক্ট তালিকা ও স্টক' },
+            { id: 'opening_stock', label: 'পূর্বের মজুদ / ওপেনিং স্টক' },
             { id: 'stock_in', label: 'স্টক ইন / প্রোডাকশন' },
             { id: 'wastage', label: 'ড্যামেজ / স্টক আউট' },
             { id: 'restock', label: `রিস্টক প্ল্যানার (${restockSuggestions.length})` },
@@ -525,9 +594,16 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => deleteProduct(p.id)}
+                            onClick={() =>
+                              setConfirmTarget({
+                                kind: 'product',
+                                id: p.id,
+                                label: p.name,
+                                detail: `SKU: ${p.sku} · বর্তমান মজুদ: ${p.stockQty} ${p.unitType}`,
+                              })
+                            }
                             aria-label="প্রোডাক্ট ডিলিট"
-                            className="text-slate-400 hover:text-rose-600 inline-flex items-center"
+                            className="text-slate-400 hover:text-rose-600 inline-flex items-center p-1"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -539,6 +615,114 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {subTab === 'opening_stock' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-900 shrink-0">
+                <ClipboardList className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  পূর্বের মজুদ / ওপেনিং স্টক এন্ট্রি
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  লাইভ হিসাব শুরুর আগে গোডাউনে আগে থেকেই থাকা প্রোডাক্ট স্টক একসাথে বসিয়ে নিন। এতে সাপ্লায়ার বাকি বা নগদ ক্যাশে কোনো প্রভাব পড়বে না।
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs">
+              <button
+                type="button"
+                onClick={() => setOpeningMode('set')}
+                className={`px-3 py-1.5 rounded-md font-semibold ${
+                  openingMode === 'set' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                সরাসরি মজুদ সেট
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpeningMode('add')}
+                className={`px-3 py-1.5 rounded-md font-semibold ${
+                  openingMode === 'add' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                আগের সাথে যোগ (+)
+              </button>
+            </div>
+          </div>
+
+          {openingFeedback && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 font-medium flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{openingFeedback}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSaveOpeningStock} className="space-y-4">
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-2.5 px-3">প্রোডাক্ট</th>
+                    <th className="py-2.5 px-3 text-right">বর্তমান মজুদ</th>
+                    <th className="py-2.5 px-3 text-right">
+                      {openingMode === 'set' ? 'নতুন ওপেনিং মজুদ' : 'যোগ হবে (+)'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map((p) => (
+                    <tr key={p.id} className="border-b border-slate-100">
+                      <td className="py-2.5 px-3">
+                        <span className="font-semibold text-slate-900 block">{p.name}</span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          {p.sku} · {p.unitType}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-700">
+                        {p.stockQty}
+                      </td>
+                      <td className="py-2.5 px-3 text-right">
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder={openingMode === 'set' ? String(p.stockQty) : '0'}
+                          value={openingInputs[p.id] ?? ''}
+                          onChange={(e) =>
+                            setOpeningInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="w-28 sm:w-32 h-9 px-2.5 border border-slate-300 rounded-lg font-mono text-right ml-auto"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                placeholder="নোট (যেমন: ডিসেম্বর লাইভ শুরুর ওপেনিং স্টক)"
+                value={openingNote}
+                onChange={(e) => setOpeningNote(e.target.value)}
+                className="flex-1 min-w-[220px] h-10 px-3 text-xs border border-slate-300 rounded-lg"
+              />
+              <button
+                type="submit"
+                className="h-10 px-5 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+              >
+                <PackagePlus className="w-4 h-4" />
+                পূর্বের মজুদ সেভ করুন
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -719,15 +903,34 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
             <div className="space-y-2.5 max-h-96 overflow-y-auto">
               {movements.slice(0, 12).map((m) => (
                 <div key={m.id} className="p-3 border border-slate-200 rounded-lg text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900">{m.productName}</span>
-                    <span
-                      className={`font-mono font-bold tabular-nums ${
-                        m.qtyDelta > 0 ? 'text-emerald-700' : 'text-rose-700'
-                      }`}
-                    >
-                      {m.qtyDelta > 0 ? `+${m.qtyDelta}` : m.qtyDelta}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 truncate">{m.productName}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`font-mono font-bold tabular-nums ${
+                          m.qtyDelta > 0 ? 'text-emerald-700' : 'text-rose-700'
+                        }`}
+                      >
+                        {m.qtyDelta > 0 ? `+${m.qtyDelta}` : m.qtyDelta}
+                      </span>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmTarget({
+                              kind: 'movement',
+                              id: m.id,
+                              label: m.productName,
+                              detail: `${m.type.toUpperCase()} (${m.qtyDelta}) · ${m.note}`,
+                            })
+                          }
+                          title="স্টক মুভমেন্ট রিমুভ"
+                          className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-slate-500 mt-0.5">
                     {m.type.toUpperCase()} · {m.note}
@@ -813,15 +1016,34 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
                 .map((m) => (
                   <div
                     key={m.id}
-                    className="p-3 border border-slate-200 rounded-lg flex justify-between text-xs"
+                    className="p-3 border border-slate-200 rounded-lg flex items-center justify-between gap-2 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold text-slate-900 block">{m.productName}</span>
-                      <span className="text-slate-500">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-900 block truncate">{m.productName}</span>
+                      <span className="text-slate-500 block truncate">
                         {m.note} · {formatDateTime(m.createdAt)}
                       </span>
                     </div>
-                    <span className="font-mono font-bold text-rose-700">{m.qtyDelta}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-bold text-rose-700">{m.qtyDelta}</span>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfirmTarget({
+                              kind: 'movement',
+                              id: m.id,
+                              label: m.productName,
+                              detail: `${m.type.toUpperCase()} (${m.qtyDelta}) · ${m.note}`,
+                            })
+                          }
+                          title="ড্যামেজ এন্ট্রি রিমুভ"
+                          className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
             </div>
@@ -1132,6 +1354,31 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({ role }) => {
       )}
 
       <BulkPhotoStudioModal open={studioOpen} onClose={() => setStudioOpen(false)} />
+
+      <ConfirmModal
+        open={Boolean(confirmTarget)}
+        title={
+          confirmTarget?.kind === 'product'
+            ? 'প্রোডাক্ট তালিকা থেকে ডিলিট করবেন?'
+            : 'স্টক মুভমেন্ট এন্ট্রি মুছবেন?'
+        }
+        message={
+          confirmTarget?.kind === 'product'
+            ? 'প্রোডাক্টটি ডিলিট করলে ইনভেন্টরি তালিকা থেকে সরে যাবে।'
+            : 'মুভমেন্ট এন্ট্রি রিমুভ করলে স্টক ও সাপ্লায়ার হিসাব স্বয়ংক্রিয়ভাবে রিভার্স হবে।'
+        }
+        detail={confirmTarget ? `${confirmTarget.label}${confirmTarget.detail ? ` · ${confirmTarget.detail}` : ''}` : undefined}
+        confirmLabel="হ্যাঁ, ডিলিট করুন"
+        onConfirm={() => {
+          if (confirmTarget?.kind === 'product') {
+            deleteProduct(confirmTarget.id);
+          } else if (confirmTarget?.kind === 'movement') {
+            archiveAndDeleteRecord('stock_movement', confirmTarget.id);
+          }
+          setConfirmTarget(null);
+        }}
+        onCancel={() => setConfirmTarget(null)}
+      />
     </div>
   );
 };

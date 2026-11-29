@@ -173,8 +173,8 @@ export interface ThursdayWeekInfo {
   labelBn: string;
 }
 
-export function getThursdayWeekInfo(dateStr: string): ThursdayWeekInfo {
-  const safe = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : new Date().toISOString().slice(0, 10);
+export function getThursdayWeekInfo(dateStr?: string): ThursdayWeekInfo {
+  const safe = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : todayBdDate();
   const d = new Date(`${safe}T12:00:00`);
   const day = d.getDay(); // 0=Sun,1=Mon,2=Tue,3=Wed,4=Thu,5=Fri,6=Sat
   // Days until coming Thursday (or 0 if already Thursday):
@@ -204,6 +204,119 @@ export function getThursdayWeekInfo(dateStr: string): ThursdayWeekInfo {
   };
 }
 
+export function isoToBdDate(isoOrDate?: string): string {
+  if (!isoOrDate) return todayBdDate();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(isoOrDate.trim())) {
+    return isoOrDate.trim();
+  }
+  const dt = new Date(isoOrDate);
+  if (Number.isNaN(dt.getTime())) {
+    return isoOrDate.slice(0, 10) || todayBdDate();
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Dhaka',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback below
+  }
+  const bdMs = dt.getTime() + 6 * 60 * 60 * 1000;
+  return new Date(bdMs).toISOString().slice(0, 10);
+}
+
+export function todayBdDate(): string {
+  return isoToBdDate(new Date().toISOString());
+}
+
+export function currentBdMonth(): string {
+  return todayBdDate().slice(0, 7);
+}
+
+export function currentBdYear(): string {
+  return todayBdDate().slice(0, 4);
+}
+
 export function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return todayBdDate();
+}
+
+export function getActiveMonthsCountForStaff(
+  entries: { date: string }[],
+  selectedYear: string,
+  joinedAt?: string
+): number {
+  const bdNow = todayBdDate();
+  const curYear = bdNow.slice(0, 4);
+  const curMonth = Number(bdNow.slice(5, 7));
+  const selY = Number(selectedYear);
+  const joinValid = joinedAt && /^\d{4}-\d{2}/.test(joinedAt);
+  const joinY = joinValid ? Number(joinedAt!.slice(0, 4)) : 0;
+  const joinM = joinValid ? Number(joinedAt!.slice(5, 7)) : 1;
+
+  let startMonth = 1;
+  if (joinValid && joinY > selY && entries.length === 0) {
+    return 0;
+  }
+  if (joinValid && joinY === selY) {
+    startMonth = joinM;
+  }
+
+  const entryMonths = entries
+    .filter((e) => e.date.startsWith(selectedYear))
+    .map((e) => Number(e.date.slice(5, 7)))
+    .filter((m) => Number.isFinite(m) && m >= 1 && m <= 12);
+
+  if (entryMonths.length > 0) {
+    startMonth = Math.min(startMonth, ...entryMonths);
+  }
+
+  if (selectedYear === curYear) {
+    return Math.max(0, curMonth - startMonth + 1);
+  }
+  if (selY > Number(curYear)) {
+    return entries.length > 0 ? new Set(entries.map((e) => e.date.slice(0, 7))).size : 0;
+  }
+  return Math.max(1, 12 - startMonth + 1);
+}
+
+export function formatWhatsAppHref(rawPhone: string, text?: string): string {
+  let digits = toEnDigits(rawPhone || '').replace(/\D/g, '');
+  if (!digits) digits = '8801732749302';
+  if (digits.startsWith('01')) digits = `88${digits}`;
+  else if (!digits.startsWith('88')) digits = `88${digits}`;
+  return text
+    ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/${digits}`;
+}
+
+export function compressPhoto(file: File, size = 240): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas error'));
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }

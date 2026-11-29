@@ -29,13 +29,16 @@ import {
 } from '../../data/seedData';
 import type { ExpenseCategory, PaymentMethod, VanDriver } from '../../types';
 import {
+  compressPhoto,
   formatBDT,
   formatDateTime,
   getThursdayWeekInfo,
   normalizeBdPhone,
   toEnDigits,
+  todayBdDate,
   type ThursdayWeekInfo,
 } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 interface DriverPortalCred {
   workerType: 'staff' | 'van_driver';
@@ -82,7 +85,18 @@ export const FactoryExpensesTab: React.FC = () => {
     'raw' | 'load_unload' | 'workshop' | 'dice_machine' | 'van' | 'monthly' | 'boss'
   >('raw');
   const [feedback, setFeedback] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'delete' | 'weekly_clear';
+    entityType?: 'raw_material' | 'load_unload' | 'expense' | 'van_log';
+    id?: string;
+    drv?: VanDriver;
+    unpaid?: number;
+    title: string;
+    message: string;
+    detail?: string;
+    confirmLabel: string;
+    tone?: 'danger' | 'warning';
+  } | null>(null);
 
   // 1. Raw Material State (string-backed numeric inputs + previousDue)
   const [matName, setMatName] = useState('ভার্জিন পিপি দানা (PP Granules)');
@@ -95,7 +109,7 @@ export const FactoryExpensesTab: React.FC = () => {
   const [matBankName, setMatBankName] = useState(BD_BANKS[0]);
   const [matSenderNum, setMatSenderNum] = useState('');
   const [matTrxId, setMatTrxId] = useState('');
-  const [matDate, setMatDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [matDate, setMatDate] = useState(() => todayBdDate());
   const [matNote, setMatNote] = useState('');
 
   // 2. Load / Unload Labor State
@@ -109,7 +123,7 @@ export const FactoryExpensesTab: React.FC = () => {
   const [luBankName, setLuBankName] = useState(BD_BANKS[0]);
   const [luStaffIds, setLuStaffIds] = useState<string[]>([]);
   const [luManualHelpers, setLuManualHelpers] = useState('');
-  const [luDate, setLuDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [luDate, setLuDate] = useState(() => todayBdDate());
   const [luNote, setLuNote] = useState('');
 
   // 3 & 4 & 6 & 7. Expenses State (Workshop / Dice & Machine / Monthly / Boss)
@@ -122,13 +136,13 @@ export const FactoryExpensesTab: React.FC = () => {
   const [expAmountInput, setExpAmountInput] = useState('');
   const [expPayMethod, setExpPayMethod] = useState<PaymentMethod>('Cash');
   const [expBankName, setExpBankName] = useState(BD_BANKS[0]);
-  const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expDate, setExpDate] = useState(() => todayBdDate());
   const [expNote, setExpNote] = useState('');
 
   // 5. Van Driver Delivery & Per-Product Rate State
   const [selDriverId, setSelDriverId] = useState(vanDrivers[0]?.id ?? '');
   const [vanEntryType, setVanEntryType] = useState<'delivery' | 'advance'>('delivery');
-  const [vanDate, setVanDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [vanDate, setVanDate] = useState(() => todayBdDate());
   const [vanDoubleInput, setVanDoubleInput] = useState('');
   const [vanSingleInput, setVanSingleInput] = useState('');
   const [van7InchInput, setVan7InchInput] = useState('');
@@ -140,8 +154,13 @@ export const FactoryExpensesTab: React.FC = () => {
   const [vanPaidInput, setVanPaidInput] = useState('');
   const [vanNote, setVanNote] = useState('');
 
-  // Edit Van Driver Rates
+  // Edit Van Driver Profile & Rates
   const [editingDriver, setEditingDriver] = useState<VanDriver | null>(null);
+  const [drvNameInput, setDrvNameInput] = useState('');
+  const [drvPhoneInput, setDrvPhoneInput] = useState('');
+  const [drvAddressInput, setDrvAddressInput] = useState('');
+  const [drvActiveInput, setDrvActiveInput] = useState(true);
+  const [drvPhotoInput, setDrvPhotoInput] = useState('');
   const [drvDoubleRate, setDrvDoubleRate] = useState('');
   const [drvSingleRate, setDrvSingleRate] = useState('');
   const [drv7Rate, setDrv7Rate] = useState('');
@@ -162,10 +181,7 @@ export const FactoryExpensesTab: React.FC = () => {
   const [newLoanEmi, setNewLoanEmi] = useState('');
 
   // Thursday Weekly Cycle & Van Driver Portal Login State
-  const currentWeekInfo = useMemo(
-    () => getThursdayWeekInfo(new Date().toISOString().slice(0, 10)),
-    []
-  );
+  const currentWeekInfo = useMemo(() => getThursdayWeekInfo(todayBdDate()), []);
   const [vanWeekFilter, setVanWeekFilter] = useState<string>('all');
   const [vanDriverFilter, setVanDriverFilter] = useState<string>('all');
   const [driverAccounts, setDriverAccounts] = useState<Map<string, DriverPortalCred>>(new Map());
@@ -198,6 +214,12 @@ export const FactoryExpensesTab: React.FC = () => {
   useEffect(() => {
     loadDriverAccounts();
   }, [loadDriverAccounts]);
+
+  useEffect(() => {
+    if (vanDrivers.length > 0 && !vanDrivers.some((d) => d.id === selDriverId)) {
+      setSelDriverId(vanDrivers[0].id);
+    }
+  }, [vanDrivers, selDriverId]);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -435,13 +457,27 @@ export const FactoryExpensesTab: React.FC = () => {
     showToast(`${selectedDriver.name}-এর ডেলিভারি হিসাব সংরক্ষিত হয়েছে।`);
   };
 
-  const handleWeeklyClear = (drv: VanDriver, unpaid: number, weekDate?: string, weekLabel?: string) => {
+  const handleWeeklyClearConfirm = (drv: VanDriver, unpaid: number) => {
+    if (unpaid <= 0) return;
+    setConfirmAction({
+      kind: 'weekly_clear',
+      drv,
+      unpaid,
+      title: 'সাপ্তাহিক ভ্যান বিল ক্লিয়ার করবেন?',
+      message: `${drv.name}-এর বকেয়া বিল পরিশোধ হিসেবে যুক্ত হবে এবং তার পোর্টালে সাথে সাথে দেখাবে।`,
+      detail: `মোট ক্লিয়ার বিল: ${formatBDT(unpaid)} · তারিখ: ${todayBdDate()}`,
+      confirmLabel: 'হ্যাঁ, বিল ক্লিয়ার করুন',
+      tone: 'warning',
+    });
+  };
+
+  const executeWeeklyClear = (drv: VanDriver, unpaid: number, weekDate?: string, weekLabel?: string) => {
     if (unpaid <= 0) return;
     recordVanDelivery({
       driverId: drv.id,
       driverName: drv.name,
       entryType: 'weekly_clear',
-      date: weekDate || new Date().toISOString().slice(0, 10),
+      date: weekDate || todayBdDate(),
       piecesDelivered: 0,
       ratePerPiece: drv.ratePerPiece,
       totalWage: 0,
@@ -510,13 +546,18 @@ export const FactoryExpensesTab: React.FC = () => {
     e.preventDefault();
     if (!editingDriver) return;
     updateVanDriver(editingDriver.id, {
+      name: drvNameInput.trim() || editingDriver.name,
+      phone: normalizeBdPhone(drvPhoneInput) || drvPhoneInput.trim() || editingDriver.phone,
+      address: drvAddressInput.trim(),
+      active: drvActiveInput,
+      photoUrl: drvPhotoInput || editingDriver.photoUrl,
       rateDouble: Number(toEnDigits(drvDoubleRate)) || editingDriver.ratePerPiece,
       rateSingle: Number(toEnDigits(drvSingleRate)) || editingDriver.ratePerPiece,
       rate7Inch: Number(toEnDigits(drv7Rate)) || editingDriver.ratePerPiece,
       rate4Inch: Number(toEnDigits(drv4Rate)) || editingDriver.ratePerPiece,
     });
     setEditingDriver(null);
-    showToast('ড্রাইভারের প্রোডাক্ট ভিত্তিক পিস রেট আপডেট হয়েছে।');
+    showToast('ভ্যান ড্রাইভারের প্রোফাইল ও পিস রেট আপডেট হয়েছে।');
   };
 
   const handleAddDriver = (e: React.FormEvent) => {
@@ -569,38 +610,33 @@ export const FactoryExpensesTab: React.FC = () => {
 
   const renderDeleteButton = (
     entityType: 'raw_material' | 'load_unload' | 'expense' | 'van_log',
-    id: string
+    id: string,
+    detailLabel?: string
   ) => {
     if (!canDelete) return null;
-    if (confirmDeleteId === id) {
-      return (
-        <span className="inline-flex items-center gap-1 ml-1">
-          <button
-            type="button"
-            onClick={() => {
-              archiveAndDeleteRecord(entityType, id);
-              setConfirmDeleteId(null);
-            }}
-            className="px-2 py-0.5 bg-rose-700 text-white rounded text-[10px]"
-          >
-            নিশ্চিত
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteId(null)}
-            className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
-          >
-            না
-          </button>
-        </span>
-      );
-    }
+    const titleMap = {
+      raw_material: 'কাঁচামাল ক্রয় এন্ট্রি মুছবেন?',
+      load_unload: 'লোড/আনলোড এন্ট্রি মুছবেন?',
+      expense: 'কারখানা খরচের এন্ট্রি মুছবেন?',
+      van_log: 'ভ্যান ড্রাইভার এন্ট্রি মুছবেন?',
+    };
     return (
       <button
         type="button"
-        onClick={() => setConfirmDeleteId(id)}
+        onClick={() =>
+          setConfirmAction({
+            kind: 'delete',
+            entityType,
+            id,
+            title: titleMap[entityType],
+            message: 'ডিলিট করলে এই এন্ট্রি হিসাব থেকে বাদ যাবে এবং রিকভারি আর্কাইভে জমা থাকবে।',
+            detail: detailLabel,
+            confirmLabel: 'হ্যাঁ, ডিলিট করুন',
+            tone: 'danger',
+          })
+        }
         title="আর্কাইভ ডিলিট"
-        className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex ml-1"
+        className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex ml-1.5"
       >
         <Trash2 className="w-3.5 h-3.5" />
       </button>
@@ -673,7 +709,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 onChange={(e) => setMatSup(e.target.value)}
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
               />
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পরিমাণ (কেজি)</span>
                   <input
@@ -705,7 +741,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পূর্বের বাকি (৳)</span>
                   <input
@@ -736,7 +772,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পেমেন্ট মাধ্যম</span>
                   <select
@@ -936,7 +972,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পরিমাণ (বস্তা/পিস)</span>
                   <input
@@ -1229,7 +1265,8 @@ export const FactoryExpensesTab: React.FC = () => {
           </div>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-3 px-4">তারিখ ও কাজের ধরন</th>
@@ -1260,6 +1297,7 @@ export const FactoryExpensesTab: React.FC = () => {
                   ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1374,7 +1412,8 @@ export const FactoryExpensesTab: React.FC = () => {
           </div>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-3 px-4">তারিখ ও খাত</th>
@@ -1405,6 +1444,7 @@ export const FactoryExpensesTab: React.FC = () => {
                   ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1465,12 +1505,17 @@ export const FactoryExpensesTab: React.FC = () => {
                         onClick={(e) => {
                           e.stopPropagation();
                           setEditingDriver(drv);
+                          setDrvNameInput(drv.name);
+                          setDrvPhoneInput(drv.phone);
+                          setDrvAddressInput(drv.address || '');
+                          setDrvActiveInput(drv.active);
+                          setDrvPhotoInput(drv.photoUrl || '');
                           setDrvDoubleRate(String(drv.rateDouble ?? drv.ratePerPiece));
                           setDrvSingleRate(String(drv.rateSingle ?? drv.ratePerPiece));
                           setDrv7Rate(String(drv.rate7Inch ?? drv.ratePerPiece));
                           setDrv4Rate(String(drv.rate4Inch ?? drv.ratePerPiece));
                         }}
-                        title="পিস রেট এডিট"
+                        title="ড্রাইভার প্রোফাইল ও পিস রেট এডিট"
                         className="p-1.5 border border-slate-300 rounded-lg hover:bg-white text-slate-700"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -1507,9 +1552,9 @@ export const FactoryExpensesTab: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleWeeklyClear(drv, bal.unpaid);
+                        handleWeeklyClearConfirm(drv, bal.unpaid);
                       }}
-                      className="w-full h-8 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold rounded-lg"
+                      className="w-full h-9 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold rounded-lg"
                     >
                       বৃহস্পতিবার সাপ্তাহিক বিল ক্লিয়ার ({formatBDT(bal.unpaid)})
                     </button>
@@ -1601,64 +1646,126 @@ export const FactoryExpensesTab: React.FC = () => {
           {editingDriver && (
             <form
               onSubmit={handleSaveDriverRates}
-              className="bg-white border border-blue-900 rounded-xl p-4 flex flex-wrap items-end gap-3 text-xs"
+              className="bg-white border border-blue-900 rounded-xl p-4 space-y-3 text-xs"
             >
-              <div className="font-bold text-slate-900 w-full">
-                {editingDriver.name} — প্রোডাক্ট অনুযায়ী পিস রেট সেট করুন (৳)
+              <div className="font-bold text-slate-900">
+                {editingDriver.name} — প্রোফাইল ও প্রোডাক্ট অনুযায়ী পিস রেট আপডেট
               </div>
-              <div>
-                <span className="text-[10px] text-slate-500 block">ডাবল ক্যাসিং (৳)</span>
-                <input
-                  type="number"
-                  step="0.25"
-                  value={drvDoubleRate}
-                  onChange={(e) => setDrvDoubleRate(e.target.value)}
-                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">নাম</span>
+                  <input
+                    required
+                    value={drvNameInput}
+                    onChange={(e) => setDrvNameInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">মোবাইল</span>
+                  <input
+                    required
+                    value={drvPhoneInput}
+                    onChange={(e) => setDrvPhoneInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">ঠিকানা</span>
+                  <input
+                    value={drvAddressInput}
+                    onChange={(e) => setDrvAddressInput(e.target.value)}
+                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg"
+                  />
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-500 block">সিঙ্গেল ক্যাসিং (৳)</span>
-                <input
-                  type="number"
-                  step="0.25"
-                  value={drvSingleRate}
-                  onChange={(e) => setDrvSingleRate(e.target.value)}
-                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
-                />
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">ডাবল ক্যাসিং (৳)</span>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={drvDoubleRate}
+                    onChange={(e) => setDrvDoubleRate(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">সিঙ্গেল ক্যাসিং (৳)</span>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={drvSingleRate}
+                    onChange={(e) => setDrvSingleRate(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">৭" ৩ কোয়ার্টার (৳)</span>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={drv7Rate}
+                    onChange={(e) => setDrv7Rate(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">৪" ট্রে (৳)</span>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={drv4Rate}
+                    onChange={(e) => setDrv4Rate(e.target.value)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-500 block">৭" ৩ কোয়ার্টার (৳)</span>
-                <input
-                  type="number"
-                  step="0.25"
-                  value={drv7Rate}
-                  onChange={(e) => setDrv7Rate(e.target.value)}
-                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={drvActiveInput}
+                      onChange={(e) => setDrvActiveInput(e.target.checked)}
+                    />
+                    <span>সক্রিয় ড্রাইভার</span>
+                  </label>
+                  <label className="h-9 px-3 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5" /> ছবি পরিবর্তন
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          try {
+                            setDrvPhotoInput(await compressPhoto(file));
+                          } catch {
+                            // ignore
+                          }
+                        }
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDriver(null)}
+                    className="h-9 px-3 border border-slate-300 rounded-lg"
+                  >
+                    বাতিল
+                  </button>
+                  <button
+                    type="submit"
+                    className="h-9 px-4 bg-blue-900 text-white font-semibold rounded-lg"
+                  >
+                    প্রোফাইল ও রেট সেভ
+                  </button>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] text-slate-500 block">৪" ট্রে (৳)</span>
-                <input
-                  type="number"
-                  step="0.25"
-                  value={drv4Rate}
-                  onChange={(e) => setDrv4Rate(e.target.value)}
-                  className="w-28 h-9 px-2 border border-slate-300 rounded-lg font-mono"
-                />
-              </div>
-              <button
-                type="submit"
-                className="h-9 px-4 bg-blue-900 text-white font-semibold rounded-lg"
-              >
-                রেট সেভ
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingDriver(null)}
-                className="h-9 px-3 border border-slate-300 rounded-lg"
-              >
-                বাতিল
-              </button>
             </form>
           )}
 
@@ -1767,12 +1874,12 @@ export const FactoryExpensesTab: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg">
                         <input
                           placeholder="আদার্স পণ্যের নাম"
                           value={vanOtherName}
                           onChange={(e) => setVanOtherName(e.target.value)}
-                          className="h-8 px-2 border border-slate-300 rounded bg-white"
+                          className="h-9 px-2 border border-slate-300 rounded bg-white"
                         />
                         <input
                           type="number"
@@ -1780,7 +1887,7 @@ export const FactoryExpensesTab: React.FC = () => {
                           placeholder="পিস"
                           value={vanOtherQtyInput}
                           onChange={(e) => setVanOtherQtyInput(e.target.value)}
-                          className="h-8 px-2 border border-slate-300 rounded bg-white font-mono"
+                          className="h-9 px-2 border border-slate-300 rounded bg-white font-mono"
                         />
                         <input
                           type="number"
@@ -1789,7 +1896,7 @@ export const FactoryExpensesTab: React.FC = () => {
                           placeholder="রেট (৳)"
                           value={vanOtherRateInput}
                           onChange={(e) => setVanOtherRateInput(e.target.value)}
-                          className="h-8 px-2 border border-slate-300 rounded bg-white font-mono"
+                          className="h-9 px-2 border border-slate-300 rounded bg-white font-mono"
                         />
                       </div>
 
@@ -1869,12 +1976,14 @@ export const FactoryExpensesTab: React.FC = () => {
                       <input
                         type="file"
                         accept="image/*"
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
-                          const reader = new FileReader();
-                          reader.onload = () => setNewDriverPhoto(String(reader.result));
-                          reader.readAsDataURL(file);
+                          try {
+                            setNewDriverPhoto(await compressPhoto(file));
+                          } catch {
+                            // ignore
+                          }
                         }}
                         className="hidden"
                       />
@@ -2371,7 +2480,8 @@ export const FactoryExpensesTab: React.FC = () => {
           </div>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-3 px-4">তারিখ</th>
@@ -2396,9 +2506,31 @@ export const FactoryExpensesTab: React.FC = () => {
                   ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title ?? 'নিশ্চিত করুন'}
+        message={confirmAction?.message ?? ''}
+        detail={confirmAction?.detail}
+        confirmLabel={confirmAction?.confirmLabel ?? 'নিশ্চিত'}
+        tone={confirmAction?.tone ?? 'danger'}
+        onConfirm={() => {
+          if (confirmAction?.kind === 'delete' && confirmAction.entityType && confirmAction.id) {
+            archiveAndDeleteRecord(confirmAction.entityType, confirmAction.id);
+          } else if (
+            confirmAction?.kind === 'weekly_clear' &&
+            confirmAction.drv &&
+            confirmAction.unpaid
+          ) {
+            executeWeeklyClear(confirmAction.drv, confirmAction.unpaid);
+          }
+          setConfirmAction(null);
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

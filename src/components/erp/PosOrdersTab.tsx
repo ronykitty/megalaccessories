@@ -33,12 +33,14 @@ import {
   formatBDT,
   formatDateTime,
   generateWalkInCashPhone,
+  isoToBdDate,
   isValidOrderPhone,
   isWalkInCashPhone,
   normalizeBdPhone,
   todayIsoDate,
   toEnDigits,
 } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 import { PrintVoucherModal, type PrintVoucherMode } from './PrintVoucherModal';
 
 interface PosLine {
@@ -139,7 +141,11 @@ export const PosOrdersTab: React.FC = () => {
   const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
   const [courierDraftId, setCourierDraftId] = useState<string | null>(null);
   const [courierCodeInput, setCourierCodeInput] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'delete_order'; order: Order }
+    | { kind: 'clear_cart' }
+    | null
+  >(null);
 
   const filteredPosProducts = useMemo(() => {
     const q = posSearch.trim().toLowerCase();
@@ -490,7 +496,7 @@ export const PosOrdersTab: React.FC = () => {
 
   const todaySummary = useMemo(() => {
     const todays = orders.filter(
-      (o) => o.createdAt.slice(0, 10) === todayDateStr && o.status !== 'Cancelled'
+      (o) => isoToBdDate(o.createdAt) === todayDateStr && o.status !== 'Cancelled'
     );
     const totalBilled = todays.reduce((s, o) => s + o.netTotal, 0);
     const totalPaid = todays.reduce((s, o) => s + o.paidAmount, 0);
@@ -506,7 +512,7 @@ export const PosOrdersTab: React.FC = () => {
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     const list = orders.filter((o) => {
-      if (onlyToday && o.createdAt.slice(0, 10) !== todayDateStr) return false;
+      if (onlyToday && isoToBdDate(o.createdAt) !== todayDateStr) return false;
       if (statusFilter !== 'All' && o.status !== statusFilter) return false;
       if (districtFilter !== 'All' && (o.district ?? '') !== districtFilter) return false;
       if (!q) return true;
@@ -675,7 +681,7 @@ export const PosOrdersTab: React.FC = () => {
                         className="h-8 px-2.5 border border-slate-300 rounded bg-white"
                       />
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
                         inputMode="numeric"
@@ -763,7 +769,7 @@ export const PosOrdersTab: React.FC = () => {
                 {posCart.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setPosCart([])}
+                    onClick={() => setConfirmAction({ kind: 'clear_cart' })}
                     className="text-xs text-rose-600 hover:underline font-medium"
                   >
                     সব মুছুন
@@ -833,7 +839,7 @@ export const PosOrdersTab: React.FC = () => {
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-2 items-end">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
                           <div>
                             <span className="text-[10px] text-slate-600 block font-semibold mb-0.5">
                               বান্ডিল (ঐচ্ছিক)
@@ -1637,28 +1643,16 @@ export const PosOrdersTab: React.FC = () => {
                           >
                             {order.courierTrackingNo ? 'রসিদ' : 'বুকিং'}
                           </button>
-                          {canDelete &&
-                            (confirmDeleteId === order.id ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  archiveAndDeleteRecord('order', order.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="h-8 px-2 bg-rose-700 text-white rounded-md text-[11px] font-semibold"
-                              >
-                                নিশ্চিত ডিলিট
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(order.id)}
-                                title="ডিলিট (সুপার এডমিন রিস্টোর করতে পারবেন)"
-                                className="h-8 w-8 inline-flex items-center justify-center bg-white border border-slate-300 hover:border-rose-300 hover:text-rose-700 text-slate-500 rounded-md"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            ))}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAction({ kind: 'delete_order', order })}
+                              title="ডিলিট (সুপার এডমিন রিস্টোর করতে পারবেন)"
+                              className="h-8 w-8 inline-flex items-center justify-center bg-white border border-slate-300 hover:border-rose-300 hover:text-rose-700 text-slate-500 rounded-md"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
 
                         {courierDraftId === order.id && (
@@ -1697,6 +1691,36 @@ export const PosOrdersTab: React.FC = () => {
         order={printOrder}
         initialMode={printInitialMode}
         onClose={() => setPrintOrder(null)}
+      />
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={
+          confirmAction?.kind === 'clear_cart'
+            ? 'অর্ডার কার্টের সব আইটেম মুছবেন?'
+            : 'অর্ডার ও চালান ডিলিট করবেন?'
+        }
+        message={
+          confirmAction?.kind === 'clear_cart'
+            ? 'বর্তমানে বাছাই করা সব পণ্য কার্ট থেকে সরিয়ে ফেলা হবে।'
+            : 'ডিলিট করলে এই অর্ডার লেনদেন থেকে বাদ যাবে এবং রিকভারি আর্কাইভে জমা থাকবে।'
+        }
+        detail={
+          confirmAction?.kind === 'delete_order'
+            ? `চালান: ${confirmAction.order.orderCode} · ${confirmAction.order.customerName} (${formatBDT(confirmAction.order.netTotal)})`
+            : undefined
+        }
+        confirmLabel={confirmAction?.kind === 'clear_cart' ? 'হ্যাঁ, কার্ট মুছুন' : 'হ্যাঁ, ডিলিট করুন'}
+        tone={confirmAction?.kind === 'clear_cart' ? 'warning' : 'danger'}
+        onConfirm={() => {
+          if (confirmAction?.kind === 'clear_cart') {
+            setPosCart([]);
+          } else if (confirmAction?.kind === 'delete_order') {
+            archiveAndDeleteRecord('order', confirmAction.order.id);
+          }
+          setConfirmAction(null);
+        }}
+        onCancel={() => setConfirmAction(null)}
       />
     </div>
   );

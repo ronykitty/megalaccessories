@@ -223,8 +223,8 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Toolbar */}
-        <div className="no-print px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <div className="no-print px-3 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setMode('challan')}
@@ -413,12 +413,12 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
         )}
 
         {/* Printable Sheet Preview */}
-        <div className="p-4 sm:p-6 bg-slate-100 max-h-[80vh] overflow-y-auto flex justify-center">
+        <div className="p-3 sm:p-6 bg-slate-100 max-h-[80vh] overflow-auto">
           {mode === 'challan' ? (
             /* Van Driver & Courier Delivery Challan */
             <div
               id="print-sheet"
-              className="print-a4 relative w-full max-w-[780px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
+              className="print-a4 relative mx-auto w-full min-w-[680px] sm:min-w-0 max-w-[780px] bg-white border border-slate-300 p-5 sm:p-9 text-slate-900 shadow-xs"
             >
               {/* Header */}
               <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4 gap-4">
@@ -621,7 +621,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
             /* A4 Full Financial Invoice */
             <div
               id="print-sheet"
-              className="print-a4 relative w-full max-w-[800px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
+              className="print-a4 relative mx-auto w-full min-w-[680px] sm:min-w-0 max-w-[800px] bg-white border border-slate-300 p-5 sm:p-9 text-slate-900 shadow-xs"
             >
               {/* Top Header */}
               <div className="flex items-start justify-between border-b-2 border-blue-950 pb-4 gap-4">
@@ -876,7 +876,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
             /* Blank / Customizable Invoice Sheet */
             <div
               id="print-sheet"
-              className="print-a4 relative w-full max-w-[800px] bg-white border border-slate-300 p-7 sm:p-9 text-slate-900 shadow-xs"
+              className="print-a4 relative mx-auto w-full min-w-[680px] sm:min-w-0 max-w-[800px] bg-white border border-slate-300 p-5 sm:p-9 text-slate-900 shadow-xs"
             >
               {/* Header */}
               {(blankConfig.showBranding || blankConfig.showContact || blankConfig.showOrderMeta) && (
@@ -1082,7 +1082,7 @@ export const PrintVoucherModal: React.FC<PrintVoucherModalProps> = ({
             /* 80mm or 58mm Thermal POS Receipt */
             <div
               id="print-sheet"
-              className={`${
+              className={`mx-auto ${
                 mode === 'thermal58'
                   ? 'print-thermal-58 w-[220px] p-3 text-[10px]'
                   : 'print-thermal w-[302px] p-4 text-[11px]'

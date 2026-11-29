@@ -1,9 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Printer, RotateCcw, Upload, Users, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS, LOGO_HORIZONTAL } from '../../data/seedData';
 import type { PaymentMethod, UserRole } from '../../types';
-import { downloadCSV, downloadJSON, formatBDT, formatDateTime } from '../../utils/format';
+import {
+  downloadCSV,
+  downloadJSON,
+  formatBDT,
+  formatDateTime,
+  isoToBdDate,
+  toEnDigits,
+  todayBdDate,
+} from '../../utils/format';
 
 interface AccountingCrmTabProps {
   role: UserRole;
@@ -68,7 +76,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     canViewReports ? initialView : 'crm'
   );
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
-  const [refDate, setRefDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [refDate, setRefDate] = useState(() => todayBdDate());
   const [restoreMsg, setRestoreMsg] = useState('');
 
   // Supplier Payment & Add
@@ -81,6 +89,12 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
   const [supPhone, setSupPhone] = useState('');
   const [supAddr, setSupAddr] = useState('');
   const [backupNotice, setBackupNotice] = useState('');
+
+  useEffect(() => {
+    if (suppliers.length > 0 && !suppliers.some((s) => s.id === paySupId)) {
+      setPaySupId(suppliers[0].id);
+    }
+  }, [suppliers, paySupId]);
 
   // Live Cash & Bank Balance across the company
   const companyBalances = useMemo(() => {
@@ -160,7 +174,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     let periodLabel = `${refDate} (দৈনিক রিপোর্ট)`;
     if (period === 'weekly') {
       start.setDate(start.getDate() - 6);
-      periodLabel = `${start.toISOString().slice(0, 10)} হতে ${refDate} (সাপ্তাহিক রিপোর্ট)`;
+      const startYmd = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-${String(start.getDate()).padStart(2, '0')}`;
+      periodLabel = `${startYmd} হতে ${refDate} (সাপ্তাহিক রিপোর্ট)`;
     } else if (period === 'monthly') {
       start.setDate(1);
       end.setMonth(anchor.getMonth() + 1, 0);
@@ -176,7 +191,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     const startMs = start.getTime();
     const endMs = end.getTime();
     const inRangeIso = (dateStr: string) => {
-      const t = new Date(`${dateStr.slice(0, 10)}T12:00:00`).getTime();
+      const ymd = dateStr.length > 10 ? isoToBdDate(dateStr) : dateStr.slice(0, 10);
+      const t = new Date(`${ymd}T12:00:00`).getTime();
       return t >= startMs && t <= endMs;
     };
 
@@ -336,7 +352,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
 
   const handleSupplierPay = (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(paySupAmount);
+    const amt = Number(toEnDigits(paySupAmount));
     if (!paySupId || !Number.isFinite(amt) || amt <= 0) return;
     recordSupplierPayment(
       paySupId,
@@ -535,7 +551,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
 
           <div
             id="print-sheet"
-            className="print-a4 bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+            className="print-a4 bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-blue-950 pb-4">
               <div className="flex items-start gap-3">
@@ -848,6 +864,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
           </div>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
@@ -883,6 +900,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1082,7 +1100,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
             <button
               type="button"
               onClick={() =>
-                downloadJSON(`megal-accessories-backup-${new Date().toISOString().slice(0, 10)}.json`, {
+                downloadJSON(`megal-accessories-backup-${todayBdDate()}.json`, {
                   products,
                   orders,
                   suppliers,

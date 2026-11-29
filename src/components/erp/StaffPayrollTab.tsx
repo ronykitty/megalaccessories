@@ -9,14 +9,27 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  Trash2,
   UserPlus,
   Wallet,
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { LOGO_FULL_TRANSPARENT } from '../../data/seedData';
-import type { StaffLedgerType, StaffMember } from '../../types';
-import { formatBDT, getDaysInMonth, toBnDigits, toEnDigits } from '../../utils/format';
+import type { StaffLedgerEntry, StaffLedgerType, StaffMember } from '../../types';
+import {
+  compressPhoto,
+  currentBdMonth,
+  currentBdYear,
+  formatBDT,
+  formatWhatsAppHref,
+  getActiveMonthsCountForStaff,
+  getDaysInMonth,
+  toBnDigits,
+  toEnDigits,
+  todayBdDate,
+} from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 interface WorkerAccountInfo {
   workerType: 'staff' | 'van_driver';
@@ -39,6 +52,7 @@ export const StaffPayrollTab: React.FC = () => {
     recordStaffLedgerEntry,
     generateDailyTiffinForAll,
     generateMonthlyTiffinForAll,
+    archiveAndDeleteRecord,
   } = useStore();
 
   const canManageWorkerAuth =
@@ -46,18 +60,24 @@ export const StaffPayrollTab: React.FC = () => {
     authUser?.role === 'manager' ||
     Boolean(authUser?.permissions?.canManageUsers);
 
+  const canDelete =
+    authUser?.role === 'super_admin' ||
+    authUser?.role === 'manager' ||
+    Boolean(authUser?.permissions?.canDelete);
+
   const [selectedStaffId, setSelectedStaffId] = useState<string>(staffMembers[0]?.id ?? '');
   const [periodMode, setPeriodMode] = useState<'month' | 'year'>('month');
-  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [selectedYear, setSelectedYear] = useState(() => new Date().toISOString().slice(0, 4));
-  const [tiffinDate, setTiffinDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedMonth, setSelectedMonth] = useState(() => currentBdMonth());
+  const [selectedYear, setSelectedYear] = useState(() => currentBdYear());
+  const [tiffinDate, setTiffinDate] = useState(() => todayBdDate());
   const [tiffinToast, setTiffinToast] = useState('');
+  const [deleteTargetEntry, setDeleteTargetEntry] = useState<StaffLedgerEntry | null>(null);
 
   // Quick Entry Form
   const [entryType, setEntryType] = useState<StaffLedgerType>('overtime');
   const [entryUnitsInput, setEntryUnitsInput] = useState<string>('1');
   const [entryAmount, setEntryAmount] = useState<string>('');
-  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [entryDate, setEntryDate] = useState(() => todayBdDate());
   const [entryNote, setEntryNote] = useState('');
 
   // Add Staff Modal
@@ -116,14 +136,21 @@ export const StaffPayrollTab: React.FC = () => {
     loadWorkerAccounts();
   }, [loadWorkerAccounts]);
 
+  useEffect(() => {
+    if (staffMembers.length > 0 && !staffMembers.some((s) => s.id === selectedStaffId)) {
+      setSelectedStaffId(staffMembers[0].id);
+    }
+  }, [staffMembers, selectedStaffId]);
+
   const selectedStaff = staffMembers.find((s) => s.id === selectedStaffId) ?? staffMembers[0];
   const monthDaysCount = useMemo(() => getDaysInMonth(selectedMonth), [selectedMonth]);
 
   const yearOptions = useMemo(() => {
+    const bdYear = Number(currentBdYear());
     const yrs = new Set<string>([
-      String(new Date().getFullYear() - 1),
-      String(new Date().getFullYear()),
-      String(new Date().getFullYear() + 1),
+      String(bdYear - 1),
+      String(bdYear),
+      String(bdYear + 1),
       selectedMonth.slice(0, 4),
     ]);
     staffLedger.forEach((l) => {
@@ -165,7 +192,7 @@ export const StaffPayrollTab: React.FC = () => {
       .filter((e) => e.type === 'salary_paid')
       .reduce((s, e) => s + e.amount, 0);
 
-    const activeMonthsInYear = getActiveMonthsCount(entries, selectedYear);
+    const activeMonthsInYear = getActiveMonthsCountForStaff(entries, selectedYear, staff.joinedAt);
     const baseSalaryTotal =
       periodMode === 'month' ? staff.basicSalary : staff.basicSalary * activeMonthsInYear;
 
@@ -205,31 +232,6 @@ export const StaffPayrollTab: React.FC = () => {
     [selectedStaff, staffLedger, periodPrefix, periodMode, selectedYear]
   );
 
-  const compressPhoto = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const size = 240;
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return reject(new Error('Canvas error'));
-          const minSide = Math.min(img.width, img.height);
-          const sx = (img.width - minSide) / 2;
-          const sy = (img.height - minSide) / 2;
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
-        };
-        img.onerror = reject;
-        img.src = String(reader.result);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-
   const handlePhotoUploadForStaff = async (staffId: string, file?: File) => {
     if (!file) return;
     try {
@@ -260,8 +262,8 @@ export const StaffPayrollTab: React.FC = () => {
       designation: editDesig.trim() || editingStaff.designation,
       phone: editPhone.trim(),
       address: editAddress.trim(),
-      basicSalary: Math.max(0, Number(editSalaryInput) || 0),
-      dailyTiffinRate: Math.max(0, Number(editTiffinInput) || 0),
+      basicSalary: Math.max(0, Number(toEnDigits(editSalaryInput)) || 0),
+      dailyTiffinRate: Math.max(0, Number(toEnDigits(editTiffinInput)) || 0),
       active: editActive,
       photoUrl: editPhoto || editingStaff.photoUrl,
     });
@@ -396,7 +398,7 @@ export const StaffPayrollTab: React.FC = () => {
       dailyTiffinRate: Math.max(0, Number(toEnDigits(newTiffinInput)) || 10),
       photoUrl: newPhoto || LOGO_FULL_TRANSPARENT,
       active: true,
-      joinedAt: new Date().toISOString().slice(0, 10),
+      joinedAt: todayBdDate(),
     });
     setAddOpen(false);
     setNewName('');
@@ -407,10 +409,8 @@ export const StaffPayrollTab: React.FC = () => {
 
   const getSalaryWhatsAppHref = (staff: StaffMember) => {
     const sum = getStaffSummary(staff);
-    const cleanPhone = staff.phone.replace(/[^0-9]/g, '');
-    const waPhone = cleanPhone.startsWith('88') ? cleanPhone : `88${cleanPhone}`;
     const msg = `*${settings.shopName} — বেতন বিবরণী (${periodLabel})*\nনাম: ${staff.name}\nপদবী: ${staff.designation}\n\nমূল বেতন: ${formatBDT(sum.baseSalaryTotal)}\nনাস্তা (${sum.tiffinDays} দিন): +${formatBDT(sum.tiffinTotal)}\nওভারটাইম (${sum.overtimeCount}টি × ২ হাজিরা): +${formatBDT(sum.overtimeTotal)}\nএক্সট্রা ওভারটাইম: +${formatBDT(sum.extraOtTotal)}\nবোনাস/ভাতা: +${formatBDT(sum.bonusTotal)}\nলোড/আনলোড মজুরি (${sum.loadUnloadCount} বার): +${formatBDT(sum.loadUnloadTotal)}\nমোট প্রাপ্য: ${formatBDT(sum.grossEarnings)}\nঅগ্রিম গ্রহণ (${sum.advanceCount} বার): -${formatBDT(sum.advanceTotal)}\nপরিশোধিত: -${formatBDT(sum.paidTotal)}\n*নিট বকেয়া: ${formatBDT(sum.netPayable)}*`;
-    return `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`;
+    return formatWhatsAppHref(staff.phone, msg);
   };
 
   return (
@@ -874,22 +874,35 @@ export const StaffPayrollTab: React.FC = () => {
                     return (
                       <div
                         key={item.id}
-                        className="p-2.5 border border-slate-200 rounded-lg flex items-center justify-between text-xs"
+                        className="p-2.5 border border-slate-200 rounded-lg flex items-center justify-between gap-2 text-xs"
                       >
-                        <div>
-                          <span className="font-semibold text-slate-900 block">{item.note}</span>
-                          <span className="text-[11px] font-mono text-slate-500">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-slate-900 block truncate">{item.note}</span>
+                          <span className="text-[11px] font-mono text-slate-500 block truncate">
                             {item.date} · {item.recordedBy}
                           </span>
                         </div>
-                        <span
-                          className={`font-mono font-bold tabular-nums ${
-                            isDeduction ? 'text-rose-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {isDeduction ? '-' : '+'}
-                          {formatBDT(item.amount)}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`font-mono font-bold tabular-nums ${
+                              isDeduction ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {isDeduction ? '-' : '+'}
+                            {formatBDT(item.amount)}
+                          </span>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTargetEntry(item)}
+                              title="এন্ট্রি রিমুভ করুন"
+                              aria-label="এন্ট্রি রিমুভ করুন"
+                              className="w-8 h-8 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 inline-flex items-center justify-center"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })
@@ -1120,11 +1133,11 @@ export const StaffPayrollTab: React.FC = () => {
             className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden my-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="no-print px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="no-print px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-900">
                 স্যালারি ভাউচার প্রিভিউ ({periodLabel})
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={getSalaryWhatsAppHref(printStaff)}
                   target="_blank"
@@ -1150,7 +1163,7 @@ export const StaffPayrollTab: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-6 bg-slate-100">
+            <div className="p-3 sm:p-6 bg-slate-100 overflow-x-auto">
               {(() => {
                 const sum = getStaffSummary(printStaff);
                 return (
@@ -1401,16 +1414,27 @@ export const StaffPayrollTab: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Confirm Delete Staff Ledger Entry Modal */}
+      <ConfirmModal
+        open={Boolean(deleteTargetEntry)}
+        title="স্টাফ বেতন / লেনদেন এন্ট্রি মুছবেন?"
+        message="ভুল এন্ট্রি রিমুভ করলে তা স্টাফের হিসাব থেকে বাদ যাবে এবং রিকভারি আর্কাইভে জমা থাকবে।"
+        detail={
+          deleteTargetEntry
+            ? `${selectedStaff?.name ?? ''} · ${deleteTargetEntry.date} · ${deleteTargetEntry.note} · ${formatBDT(deleteTargetEntry.amount)}`
+            : undefined
+        }
+        confirmLabel="হ্যাঁ, এন্ট্রি রিমুভ করুন"
+        onConfirm={() => {
+          if (deleteTargetEntry) {
+            archiveAndDeleteRecord('staff_ledger', deleteTargetEntry.id);
+            setTiffinToast('ভুল এন্ট্রি সফলভাবে রিমুভ করা হয়েছে (আর্কাইভ থেকে পুনরুদ্ধারযোগ্য)।');
+            setTimeout(() => setTiffinToast(''), 3500);
+          }
+          setDeleteTargetEntry(null);
+        }}
+        onCancel={() => setDeleteTargetEntry(null)}
+      />
     </div>
   );
 };
-
-function getActiveMonthsCount(entries: { date: string }[], selectedYear: string): number {
-  const currentYear = String(new Date().getFullYear());
-  if (selectedYear === currentYear) {
-    const currentMonth = new Date().getMonth() + 1;
-    return currentMonth;
-  }
-  const uniqueMonths = new Set(entries.map((e) => e.date.slice(0, 7)));
-  return Math.max(uniqueMonths.size, 12);
-}

@@ -468,7 +468,9 @@ export type DeletedEntityType =
   | 'making_order'
   | 'product'
   | 'baki_txn'
-  | 'daily_cash_in';
+  | 'daily_cash_in'
+  | 'staff_ledger'
+  | 'stock_movement';
 
 export interface DeletedRecord {
   id: string;

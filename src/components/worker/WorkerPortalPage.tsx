@@ -14,7 +14,15 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { LOGO_FULL_TRANSPARENT, LOGO_HORIZONTAL, LOGO_ICON_512 } from '../../data/seedData';
 import type { StaffLedgerType } from '../../types';
-import { formatBDT, getThursdayWeekInfo, toBnDigits } from '../../utils/format';
+import {
+  currentBdMonth,
+  currentBdYear,
+  formatBDT,
+  getActiveMonthsCountForStaff,
+  getThursdayWeekInfo,
+  toBnDigits,
+  todayBdDate,
+} from '../../utils/format';
 
 interface WorkerPortalPageProps {
   onNavigateStorefront: () => void;
@@ -36,15 +44,6 @@ const LEDGER_TYPE_LABELS: Record<StaffLedgerType, string> = {
   advance: 'অগ্রিম গ্রহণ',
   salary_paid: 'বেতন পরিশোধ',
 };
-
-function getActiveMonthsCount(entries: { date: string }[], selectedYear: string): number {
-  const currentYear = String(new Date().getFullYear());
-  if (selectedYear === currentYear) {
-    return new Date().getMonth() + 1;
-  }
-  const uniqueMonths = new Set(entries.map((e) => e.date.slice(0, 7)));
-  return Math.max(uniqueMonths.size, 12);
-}
 
 export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateStorefront }) => {
   const {
@@ -74,28 +73,17 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
 
   // Staff Period Filters
   const [staffPeriodMode, setStaffPeriodMode] = useState<'month' | 'year'>('month');
-  const [staffSelectedMonth, setStaffSelectedMonth] = useState(() =>
-    new Date().toISOString().slice(0, 7)
-  );
-  const [staffSelectedYear, setStaffSelectedYear] = useState(() =>
-    new Date().toISOString().slice(0, 4)
-  );
+  const [staffSelectedMonth, setStaffSelectedMonth] = useState(() => currentBdMonth());
+  const [staffSelectedYear, setStaffSelectedYear] = useState(() => currentBdYear());
 
   // Van Driver Period Filters
-  const currentWeekInfo = useMemo(
-    () => getThursdayWeekInfo(new Date().toISOString().slice(0, 10)),
-    []
-  );
-  const [vanPeriodMode, setVanPeriodMode] = useState<'week' | 'month' | 'year'>('week');
+  const currentWeekInfo = useMemo(() => getThursdayWeekInfo(todayBdDate()), []);
+  const [vanPeriodMode, setVanPeriodMode] = useState<'all' | 'week' | 'month' | 'year'>('week');
   const [vanSelectedWeek, setVanSelectedWeek] = useState<string>(currentWeekInfo.weekKey);
-  const [vanSelectedMonth, setVanSelectedMonth] = useState(() =>
-    new Date().toISOString().slice(0, 7)
-  );
-  const [vanSelectedYear, setVanSelectedYear] = useState(() =>
-    new Date().toISOString().slice(0, 4)
-  );
+  const [vanSelectedMonth, setVanSelectedMonth] = useState(() => currentBdMonth());
+  const [vanSelectedYear, setVanSelectedYear] = useState(() => currentBdYear());
 
-  // Auto-pull latest cloud records when Supabase connects, when tab regains focus, and every 15s while logged in
+  // Auto-pull latest cloud records when Supabase connects, when tab regains focus, and every 5s while logged in
   useEffect(() => {
     if (supabaseStatus === 'connected') {
       void pullAllDataFromSupabase();
@@ -111,7 +99,7 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
     };
     window.addEventListener('focus', syncNow);
     document.addEventListener('visibilitychange', syncNow);
-    const timer = setInterval(syncNow, 15000);
+    const timer = setInterval(syncNow, 5000);
     return () => {
       window.removeEventListener('focus', syncNow);
       document.removeEventListener('visibilitychange', syncNow);
@@ -186,10 +174,11 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   }, [staffMembers, workerSession]);
 
   const staffYearOptions = useMemo(() => {
+    const bdYear = Number(currentBdYear());
     const yrs = new Set<string>([
-      String(new Date().getFullYear() - 1),
-      String(new Date().getFullYear()),
-      String(new Date().getFullYear() + 1),
+      String(bdYear - 1),
+      String(bdYear),
+      String(bdYear + 1),
       staffSelectedMonth.slice(0, 4),
     ]);
     if (matchedStaff) {
@@ -235,7 +224,11 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
       .filter((e) => e.type === 'salary_paid')
       .reduce((s, e) => s + e.amount, 0);
 
-    const activeMonthsInYear = getActiveMonthsCount(entries, staffSelectedYear);
+    const activeMonthsInYear = getActiveMonthsCountForStaff(
+      entries,
+      staffSelectedYear,
+      matchedStaff.joinedAt
+    );
     const baseSalaryTotal =
       staffPeriodMode === 'month'
         ? matchedStaff.basicSalary
@@ -282,8 +275,24 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
     if (!matchedDriver) return [];
     return vanLogs
       .filter((l) => l.driverId === matchedDriver.id)
-      .sort((a, b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
+      .sort((a, b) => {
+        if (b.date !== a.date) return b.date.localeCompare(a.date);
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
   }, [matchedDriver, vanLogs]);
+
+  const driverOverallTotals = useMemo(() => {
+    const totalPieces = driverAllLogs.reduce((s, l) => s + l.piecesDelivered, 0);
+    const totalWage = driverAllLogs.reduce((s, l) => s + l.totalWage, 0);
+    const totalPaid = driverAllLogs.reduce((s, l) => s + l.paidAmount, 0);
+    return {
+      totalPieces,
+      totalWage,
+      totalPaid,
+      netDue: totalWage - totalPaid,
+      logsCount: driverAllLogs.length,
+    };
+  }, [driverAllLogs]);
 
   const driverWeekOptions = useMemo(() => {
     const map = new Map<string, ReturnType<typeof getThursdayWeekInfo>>();
@@ -296,10 +305,11 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   }, [currentWeekInfo, driverAllLogs]);
 
   const driverYearOptions = useMemo(() => {
+    const bdYear = Number(currentBdYear());
     const yrs = new Set<string>([
-      String(new Date().getFullYear() - 1),
-      String(new Date().getFullYear()),
-      String(new Date().getFullYear() + 1),
+      String(bdYear - 1),
+      String(bdYear),
+      String(bdYear + 1),
       vanSelectedMonth.slice(0, 4),
     ]);
     driverAllLogs.forEach((l) => {
@@ -309,6 +319,7 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   }, [driverAllLogs, vanSelectedMonth]);
 
   const driverFilteredLogs = useMemo(() => {
+    if (vanPeriodMode === 'all') return driverAllLogs;
     if (vanPeriodMode === 'week') {
       return driverAllLogs.filter((l) => getThursdayWeekInfo(l.date).weekKey === vanSelectedWeek);
     }
@@ -364,6 +375,7 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
   }, [driverFilteredLogs]);
 
   const vanPeriodLabel = useMemo(() => {
+    if (vanPeriodMode === 'all') return 'সর্বমোট (সব এন্ট্রি)';
     if (vanPeriodMode === 'week') {
       const found = driverWeekOptions.find((w) => w.weekKey === vanSelectedWeek);
       return found
@@ -1025,9 +1037,59 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
           </div>
         ) : (
           <>
+            {/* Always-Visible Overall Account Balance Banner */}
+            <div className="bg-blue-950 text-white rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-blue-200 font-semibold">
+                    সর্বমোট হিসাব (সব সপ্তাহ ও মাস মিলে)
+                  </div>
+                  <div className="text-xs text-blue-100 mt-0.5">
+                    মোট {toBnDigits(driverOverallTotals.logsCount)}টি এন্ট্রি ·{' '}
+                    {toBnDigits(driverOverallTotals.totalPieces)} পিস ডেলিভারি
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] text-blue-200">মোট নিট পাওনা</div>
+                  <div className="text-xl sm:text-2xl font-bold tabular-nums">
+                    {formatBDT(driverOverallTotals.netDue)}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-white/15 text-xs tabular-nums">
+                <div>
+                  <span className="text-[10px] text-blue-200 block">মোট পিস</span>
+                  <span className="font-bold">{toBnDigits(driverOverallTotals.totalPieces)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-blue-200 block">সর্বমোট আয়</span>
+                  <span className="font-bold text-emerald-300">
+                    {formatBDT(driverOverallTotals.totalWage)}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] text-blue-200 block">সর্বমোট গ্রহণ</span>
+                  <span className="font-bold text-amber-300">
+                    {formatBDT(driverOverallTotals.totalPaid)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Period Filter Selector */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVanPeriodMode('all')}
+                  className={`h-11 px-3.5 rounded-xl text-xs font-semibold border transition ${
+                    vanPeriodMode === 'all'
+                      ? 'bg-blue-950 text-white border-blue-950'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  সব এন্ট্রি
+                </button>
                 <button
                   type="button"
                   onClick={() => setVanPeriodMode('week')}
@@ -1037,7 +1099,7 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                   }`}
                 >
-                  বৃহস্পতিবার সাপ্তাহিক (শুক্র→বৃহ)
+                  সাপ্তাহিক (শুক্র→বৃহ)
                 </button>
                 <button
                   type="button"
@@ -1063,41 +1125,43 @@ export const WorkerPortalPage: React.FC<WorkerPortalPageProps> = ({ onNavigateSt
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-slate-400" />
-                {vanPeriodMode === 'week' ? (
-                  <select
-                    value={vanSelectedWeek}
-                    onChange={(e) => setVanSelectedWeek(e.target.value)}
-                    className="h-11 px-3 border border-slate-300 rounded-xl text-xs bg-white"
-                  >
-                    {driverWeekOptions.map((w) => (
-                      <option key={w.weekKey} value={w.weekKey}>
-                        {w.startDateStr} → {w.thuDateStr} ({w.labelBn})
-                      </option>
-                    ))}
-                  </select>
-                ) : vanPeriodMode === 'month' ? (
-                  <input
-                    type="month"
-                    value={vanSelectedMonth}
-                    onChange={(e) => setVanSelectedMonth(e.target.value)}
-                    className="h-11 px-3 border border-slate-300 rounded-xl text-xs font-mono bg-white"
-                  />
-                ) : (
-                  <select
-                    value={vanSelectedYear}
-                    onChange={(e) => setVanSelectedYear(e.target.value)}
-                    className="h-11 px-3 border border-slate-300 rounded-xl text-xs font-mono bg-white"
-                  >
-                    {driverYearOptions.map((y) => (
-                      <option key={y} value={y}>
-                        {y} সাল
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
+              {vanPeriodMode !== 'all' && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                  {vanPeriodMode === 'week' ? (
+                    <select
+                      value={vanSelectedWeek}
+                      onChange={(e) => setVanSelectedWeek(e.target.value)}
+                      className="w-full sm:w-auto h-11 px-3 border border-slate-300 rounded-xl text-xs bg-white"
+                    >
+                      {driverWeekOptions.map((w) => (
+                        <option key={w.weekKey} value={w.weekKey}>
+                          {w.startDateStr} → {w.thuDateStr} ({w.labelBn})
+                        </option>
+                      ))}
+                    </select>
+                  ) : vanPeriodMode === 'month' ? (
+                    <input
+                      type="month"
+                      value={vanSelectedMonth}
+                      onChange={(e) => setVanSelectedMonth(e.target.value)}
+                      className="w-full sm:w-auto h-11 px-3 border border-slate-300 rounded-xl text-xs font-mono bg-white"
+                    />
+                  ) : (
+                    <select
+                      value={vanSelectedYear}
+                      onChange={(e) => setVanSelectedYear(e.target.value)}
+                      className="w-full sm:w-auto h-11 px-3 border border-slate-300 rounded-xl text-xs font-mono bg-white"
+                    >
+                      {driverYearOptions.map((y) => (
+                        <option key={y} value={y}>
+                          {y} সাল
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Per-Piece Rate Strip */}

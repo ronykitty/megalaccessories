@@ -204,8 +204,9 @@ export const LOAD_UNLOAD_MATERIALS = [
 
 const now = Date.now();
 const dayMs = 24 * 60 * 60 * 1000;
+const bdOffsetMs = 6 * 60 * 60 * 1000;
 const daysAgo = (n: number) => new Date(now - n * dayMs).toISOString();
-const dateStrAgo = (n: number) => new Date(now - n * dayMs).toISOString().slice(0, 10);
+const dateStrAgo = (n: number) => new Date(now + bdOffsetMs - n * dayMs).toISOString().slice(0, 10);
 
 export const DEFAULT_SETTINGS: StoreSettings = {
   shopName: 'Megal Accessories',
@@ -214,7 +215,7 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   tagline: 'অল কাইন্ড অফ অটো পার্টস ম্যানুফ্যাকচারিং · অটো ব্যাটারি ক্যাসিং ও ইন্ডাস্ট্রিয়াল প্লাস্টিক',
   phone: '01971949486',
   managerPhone: '01732749302',
-  whatsapp: '8801971949486',
+  whatsapp: '8801732749302',
   address: '৮/২ বকশিবাজার লেন, চকবাজার, ঢাকা',
   chawkAddress: '৮/২ বকশিবাজার লেন, চকবাজার',
   globalDiscountPercent: 0,

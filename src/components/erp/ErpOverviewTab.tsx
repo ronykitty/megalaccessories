@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import type { OrderPlatform, ProductCategory, UserRole } from '../../types';
-import { formatBDT } from '../../utils/format';
+import { formatBDT, isoToBdDate, toEnDigits, todayBdDate } from '../../utils/format';
+
+function shiftBdYmd(ymd: string, deltaDays: number): string {
+  const baseMs = new Date(`${ymd}T12:00:00+06:00`).getTime() + deltaDays * 86400000;
+  return isoToBdDate(new Date(baseMs).toISOString());
+}
 
 interface ErpOverviewTabProps {
   role: UserRole;
@@ -57,11 +62,8 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
   } = useStore();
 
   const [range, setRange] = useState<RangePreset>('7d');
-  const [customStart, setCustomStart] = useState(() => {
-    const d = new Date(Date.now() - 14 * 86400000);
-    return d.toISOString().slice(0, 10);
-  });
-  const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
+  const [customStart, setCustomStart] = useState(() => shiftBdYmd(todayBdDate(), -14));
+  const [customEnd, setCustomEnd] = useState(() => todayBdDate());
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
 
   // Quick Opening Balance Modal (Super Admin)
@@ -167,7 +169,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       const salesPaid = validOrders.reduce((s, o) => s + o.paidAmount, 0);
       const bakiCollected = bakiTransactions
         .filter((b) => {
-          const t = new Date(`${b.date}T12:00:00`).getTime();
+          const t = new Date(`${b.date}T12:00:00+06:00`).getTime();
           return b.type === 'payment_received' && t >= startMs && t <= endMs;
         })
         .reduce((s, b) => s + b.paidAmount, 0);
@@ -175,14 +177,14 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       const makingCollected = makingOrders
         .flatMap((m) => m.payments)
         .filter((p) => {
-          const t = new Date(`${p.date}T12:00:00`).getTime();
+          const t = new Date(`${p.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, p) => s + p.amount, 0);
 
       const dailyCashInCollected = dailyCashIns
         .filter((d) => {
-          const t = new Date(`${d.date}T12:00:00`).getTime();
+          const t = new Date(`${d.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, d) => s + d.amount, 0);
@@ -191,7 +193,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
 
       const rawMaterialPaid = rawMaterials
         .filter((r) => {
-          const t = new Date(`${r.date}T12:00:00`).getTime();
+          const t = new Date(`${r.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, r) => s + r.paidAmount, 0);
@@ -199,28 +201,28 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       const staffOutflow = staffLedger
         .filter((e) => {
           if (e.type !== 'advance' && e.type !== 'salary_paid') return false;
-          const t = new Date(`${e.date}T12:00:00`).getTime();
+          const t = new Date(`${e.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, e) => s + e.amount, 0);
 
       const vanWages = vanLogs
         .filter((v) => {
-          const t = new Date(`${v.date}T12:00:00`).getTime();
+          const t = new Date(`${v.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, v) => s + v.paidAmount, 0);
 
       const loadUnloadPaid = loadUnloadLogs
         .filter((l) => {
-          const t = new Date(`${l.date}T12:00:00`).getTime();
+          const t = new Date(`${l.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, l) => s + l.totalWage, 0);
 
       const generalExp = expenses
         .filter((e) => {
-          const t = new Date(`${e.date}T12:00:00`).getTime();
+          const t = new Date(`${e.date}T12:00:00+06:00`).getTime();
           return t >= startMs && t <= endMs;
         })
         .reduce((s, e) => s + e.amount, 0);
@@ -239,59 +241,61 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
     };
   }, [bakiTransactions, dailyCashIns, expenses, loadUnloadLogs, makingOrders, orders, rawMaterials, staffLedger, vanLogs]);
 
-  // Explicit Daily / Weekly / Monthly summaries
+  // Explicit Daily / Weekly / Monthly summaries (Bangladesh Timezone)
   const periodicSummaries = useMemo(() => {
-    const nowEnd = new Date();
-    nowEnd.setHours(23, 59, 59, 999);
-    const endMs = nowEnd.getTime();
-
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-
-    const weekStart = new Date();
-    weekStart.setHours(0, 0, 0, 0);
-    weekStart.setDate(weekStart.getDate() - 6);
-
-    const monthStart = new Date(nowEnd.getFullYear(), nowEnd.getMonth(), 1, 0, 0, 0, 0);
+    const todayYmd = todayBdDate();
+    const endMs = new Date(`${todayYmd}T23:59:59.999+06:00`).getTime();
+    const todayStartMs = new Date(`${todayYmd}T00:00:00+06:00`).getTime();
+    const weekStartMs = new Date(`${shiftBdYmd(todayYmd, -6)}T00:00:00+06:00`).getTime();
+    const monthStartMs = new Date(`${todayYmd.slice(0, 7)}-01T00:00:00+06:00`).getTime();
 
     return {
-      daily: computeWindowFinancials(todayStart.getTime(), endMs),
-      weekly: computeWindowFinancials(weekStart.getTime(), endMs),
-      monthly: computeWindowFinancials(monthStart.getTime(), endMs),
+      daily: computeWindowFinancials(todayStartMs, endMs),
+      weekly: computeWindowFinancials(weekStartMs, endMs),
+      monthly: computeWindowFinancials(monthStartMs, endMs),
     };
   }, [computeWindowFinancials]);
 
   // Today's Production vs Today's Sales
   const todayProdStats = useMemo(() => {
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = todayBdDate();
     const todayLogs = productionLogs.filter((p) => p.date === todayStr);
     const good = todayLogs.reduce((s, p) => s + p.goodQty, 0);
     const bad = todayLogs.reduce((s, p) => s + p.badQty, 0);
     const net = todayLogs.reduce((s, p) => s + p.netGoodQty, 0);
     const todaySoldQty = orders
-      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Returned' && o.createdAt.startsWith(todayStr))
+      .filter((o) => o.status !== 'Cancelled' && o.status !== 'Returned' && isoToBdDate(o.createdAt) === todayStr)
       .reduce((s, o) => s + o.items.reduce((acc, it) => acc + it.qty, 0), 0);
     return { good, bad, net, todaySoldQty };
   }, [orders, productionLogs]);
 
-  const { startDate, endDate } = useMemo(() => {
-    const end = new Date();
-    end.setHours(23, 59, 59, 999);
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-
-    if (range === 'today') return { startDate: start, endDate: end };
+  const { startDate, endDate, endYmd } = useMemo(() => {
+    const todayYmd = todayBdDate();
+    if (range === 'today') {
+      return {
+        startDate: new Date(`${todayYmd}T00:00:00+06:00`),
+        endDate: new Date(`${todayYmd}T23:59:59.999+06:00`),
+        endYmd: todayYmd,
+      };
+    }
     if (range === '7d') {
-      start.setDate(start.getDate() - 6);
-      return { startDate: start, endDate: end };
+      return {
+        startDate: new Date(`${shiftBdYmd(todayYmd, -6)}T00:00:00+06:00`),
+        endDate: new Date(`${todayYmd}T23:59:59.999+06:00`),
+        endYmd: todayYmd,
+      };
     }
     if (range === '30d') {
-      start.setDate(start.getDate() - 29);
-      return { startDate: start, endDate: end };
+      return {
+        startDate: new Date(`${shiftBdYmd(todayYmd, -29)}T00:00:00+06:00`),
+        endDate: new Date(`${todayYmd}T23:59:59.999+06:00`),
+        endYmd: todayYmd,
+      };
     }
     return {
-      startDate: new Date(`${customStart}T00:00:00`),
-      endDate: new Date(`${customEnd}T23:59:59`),
+      startDate: new Date(`${customStart}T00:00:00+06:00`),
+      endDate: new Date(`${customEnd}T23:59:59.999+06:00`),
+      endYmd: customEnd,
     };
   }, [customEnd, customStart, range]);
 
@@ -326,7 +330,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
   ).length;
   const inventoryValue = products.reduce((s, p) => s + p.stockQty * p.purchaseCost, 0);
 
-  // Build Daily Trend series (up to 14 days)
+  // Build Daily Trend series (up to 14 days in BD timezone)
   const dailySeries = useMemo(() => {
     const daysCount = Math.min(
       14,
@@ -340,11 +344,15 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       net: number;
     }> = [];
     for (let i = daysCount - 1; i >= 0; i--) {
-      const d = new Date(endDate.getTime() - i * 86400000);
-      const iso = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-      const dayStart = new Date(`${iso}T00:00:00`).getTime();
-      const dayEnd = new Date(`${iso}T23:59:59`).getTime();
+      const iso = shiftBdYmd(endYmd, -i);
+      const d = new Date(`${iso}T12:00:00+06:00`);
+      const label = d.toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        timeZone: 'Asia/Dhaka',
+      });
+      const dayStart = new Date(`${iso}T00:00:00+06:00`).getTime();
+      const dayEnd = new Date(`${iso}T23:59:59.999+06:00`).getTime();
       const fin = computeWindowFinancials(dayStart, dayEnd);
       points.push({
         label,
@@ -355,7 +363,7 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       });
     }
     return points;
-  }, [computeWindowFinancials, endDate, startDate]);
+  }, [computeWindowFinancials, endDate, endYmd, startDate]);
 
   const maxChartVal = Math.max(
     1000,
@@ -468,10 +476,10 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
   const handleSaveOpening = (e: React.FormEvent) => {
     e.preventDefault();
     updateSettings({
-      openingCashBalance: Number(opCash) || 0,
-      openingBankBalance: Number(opBank) || 0,
-      openingPreviousBaki: Number(opBaki) || 0,
-      openingPreviousSupplierDue: Number(opSupDue) || 0,
+      openingCashBalance: Number(toEnDigits(opCash)) || 0,
+      openingBankBalance: Number(toEnDigits(opBank)) || 0,
+      openingPreviousBaki: Number(toEnDigits(opBaki)) || 0,
+      openingPreviousSupplierDue: Number(toEnDigits(opSupDue)) || 0,
     });
     setOpeningModalOpen(false);
   };

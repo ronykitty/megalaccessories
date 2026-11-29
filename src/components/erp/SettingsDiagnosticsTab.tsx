@@ -18,6 +18,8 @@ import {
   type TableHealthResult,
 } from '../../lib/supabase';
 import type { TeamAccessMember, UserPermissions, UserRole } from '../../types';
+import { toEnDigits } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 const DEFAULT_PERMS_BY_ROLE: Record<UserRole, UserPermissions> = {
   super_admin: {
@@ -63,8 +65,13 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [form, setForm] = useState(settings);
   const [savedMsg, setSavedMsg] = useState('');
 
-  // Clear Sample Demo Data inline confirm
-  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
+  // Confirmation Modal & Demo Feedback
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'delete_account'; email: string; name: string }
+    | { kind: 'clear_demo' }
+    | { kind: 'reset_all' }
+    | null
+  >(null);
   const [demoClearedMsg, setDemoClearedMsg] = useState('');
 
   // Coupon form
@@ -82,7 +89,6 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const [accActive, setAccActive] = useState(true);
   const [accPerms, setAccPerms] = useState<UserPermissions>(DEFAULT_PERMS_BY_ROLE.manager);
   const [accMsg, setAccMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
 
   // Supabase Setup & Diagnostics
   const [sqlCopied, setSqlCopied] = useState(false);
@@ -214,7 +220,6 @@ export const SettingsDiagnosticsTab: React.FC = () => {
       const data = await res.json();
       if (res.ok) {
         if (Array.isArray(data.accounts)) setAccounts(data.accounts);
-        setConfirmDeleteEmail(null);
         if (accEmail.trim().toLowerCase() === email.toLowerCase()) {
           resetNewUserForm();
         }
@@ -283,11 +288,11 @@ export const SettingsDiagnosticsTab: React.FC = () => {
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit">
+      <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg w-fit overflow-x-auto max-w-full">
         <button
           type="button"
           onClick={() => setSubTab('team')}
-          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 whitespace-nowrap ${
             subTab === 'team' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
@@ -297,7 +302,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
         <button
           type="button"
           onClick={() => setSubTab('general')}
-          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 whitespace-nowrap ${
             subTab === 'general' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
@@ -307,7 +312,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
         <button
           type="button"
           onClick={() => setSubTab('supabase')}
-          className={`px-4 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 text-xs font-semibold rounded-md flex items-center gap-1.5 whitespace-nowrap ${
             subTab === 'supabase' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
@@ -538,32 +543,19 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                           >
                             {a.active ? 'এক্সেস বন্ধ করুন' : 'চালু করুন'}
                           </button>
-                          {confirmDeleteEmail === a.email ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteAccount(a.email)}
-                                className="px-2 py-1 bg-rose-700 text-white rounded-md font-semibold"
-                              >
-                                নিশ্চিত মুছুন
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteEmail(null)}
-                                className="px-2 py-1 border border-slate-300 rounded-md"
-                              >
-                                না
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteEmail(a.email)}
-                              className="px-2.5 py-1 border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-md font-semibold"
-                            >
-                              বাতিল/মুছুন
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: 'delete_account',
+                                email: a.email,
+                                name: a.name,
+                              })
+                            }
+                            className="px-2.5 py-1 border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-md font-semibold"
+                          >
+                            বাতিল/মুছুন
+                          </button>
                         </>
                       )}
                     </div>
@@ -596,48 +588,20 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 </div>
               )}
 
-              {!confirmClearDemo ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearDemo(true)}
-                  className="w-full h-10 px-4 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-2"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Clear Sample Demo Data (সব ডেমো এন্ট্রি মুছুন)
-                </button>
-              ) : (
-                <div className="p-3 bg-rose-50 border border-rose-300 rounded-lg space-y-2.5">
-                  <p className="font-bold text-rose-900">
-                    আপনি কি নিশ্চিত? সব স্যাম্পল অর্ডার ও লেনদেন স্থায়ীভাবে মুছে যাবে।
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearSampleDemoData();
-                        setConfirmClearDemo(false);
-                        setDemoClearedMsg('সব স্যাম্পল ডেমো ডাটা সফলভাবে ক্লিয়ার করা হয়েছে!');
-                      }}
-                      className="flex-1 h-9 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-md"
-                    >
-                      হ্যাঁ, এখনই ক্লিয়ার করুন
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearDemo(false)}
-                      className="flex-1 h-9 bg-white border border-slate-300 text-slate-700 font-semibold rounded-md"
-                    >
-                      বাতিল
-                    </button>
-                  </div>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => setConfirmAction({ kind: 'clear_demo' })}
+                className="w-full h-10 px-4 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                Clear Sample Demo Data (সব ডেমো এন্ট্রি মুছুন)
+              </button>
 
               <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
                 <span className="text-slate-500">আবার শুরু থেকে ডেমো ডাটা ফিরিয়ে আনতে:</span>
                 <button
                   type="button"
-                  onClick={resetAllData}
+                  onClick={() => setConfirmAction({ kind: 'reset_all' })}
                   className="text-slate-700 hover:text-slate-900 underline font-medium"
                 >
                   রিসেট ডেমো
@@ -709,6 +673,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               <div>
                 <label className="font-medium text-slate-700 block mb-1">WhatsApp (880 সহ)</label>
                 <input
+                  placeholder="8801732749302"
                   value={form.whatsapp}
                   onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
@@ -722,7 +687,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   max={60}
                   value={form.globalDiscountPercent}
                   onChange={(e) =>
-                    setForm({ ...form, globalDiscountPercent: Number(e.target.value) || 0 })
+                    setForm({
+                      ...form,
+                      globalDiscountPercent: Number(toEnDigits(e.target.value)) || 0,
+                    })
                   }
                   className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
                 />
@@ -753,7 +721,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     type="number"
                     value={form.openingCashBalance}
                     onChange={(e) =>
-                      setForm({ ...form, openingCashBalance: Number(e.target.value) || 0 })
+                      setForm({
+                        ...form,
+                        openingCashBalance: Number(toEnDigits(e.target.value)) || 0,
+                      })
                     }
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
                   />
@@ -764,7 +735,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     type="number"
                     value={form.openingBankBalance}
                     onChange={(e) =>
-                      setForm({ ...form, openingBankBalance: Number(e.target.value) || 0 })
+                      setForm({
+                        ...form,
+                        openingBankBalance: Number(toEnDigits(e.target.value)) || 0,
+                      })
                     }
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
                   />
@@ -775,7 +749,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     type="number"
                     value={form.openingPreviousBaki}
                     onChange={(e) =>
-                      setForm({ ...form, openingPreviousBaki: Number(e.target.value) || 0 })
+                      setForm({
+                        ...form,
+                        openingPreviousBaki: Number(toEnDigits(e.target.value)) || 0,
+                      })
                     }
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
                   />
@@ -788,7 +765,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                     onChange={(e) =>
                       setForm({
                         ...form,
-                        openingPreviousSupplierDue: Number(e.target.value) || 0,
+                        openingPreviousSupplierDue: Number(toEnDigits(e.target.value)) || 0,
                       })
                     }
                     className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-mono"
@@ -861,17 +838,17 @@ export const SettingsDiagnosticsTab: React.FC = () => {
               ))}
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-200">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-2 border-t border-slate-200">
               <input
                 placeholder="CODE"
                 value={cpnCode}
                 onChange={(e) => setCpnCode(e.target.value)}
-                className="h-8 px-2 border border-slate-300 rounded font-mono uppercase"
+                className="h-9 px-2 border border-slate-300 rounded font-mono uppercase"
               />
               <select
                 value={cpnType}
                 onChange={(e) => setCpnType(e.target.value as 'percent' | 'flat')}
-                className="h-8 px-1 border border-slate-300 rounded bg-white"
+                className="h-9 px-1 border border-slate-300 rounded bg-white"
               >
                 <option value="percent">%</option>
                 <option value="flat">৳</option>
@@ -880,7 +857,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                 type="number"
                 value={cpnVal}
                 onChange={(e) => setCpnVal(e.target.value)}
-                className="h-8 px-2 border border-slate-300 rounded font-mono"
+                className="h-9 px-2 border border-slate-300 rounded font-mono"
               />
               <button
                 type="button"
@@ -889,13 +866,13 @@ export const SettingsDiagnosticsTab: React.FC = () => {
                   addCoupon({
                     code: cpnCode.trim(),
                     type: cpnType,
-                    value: Number(cpnVal) || 0,
-                    minOrderAmount: Number(cpnMin) || 0,
+                    value: Number(toEnDigits(cpnVal)) || 0,
+                    minOrderAmount: Number(toEnDigits(cpnMin)) || 0,
                     active: true,
                   });
                   setCpnCode('');
                 }}
-                className="h-8 bg-slate-900 text-white rounded font-semibold"
+                className="h-9 bg-slate-900 text-white rounded font-semibold"
               >
                 যোগ
               </button>
@@ -1077,6 +1054,44 @@ export const SettingsDiagnosticsTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={
+          confirmAction?.kind === 'delete_account'
+            ? 'ইউজার এক্সেস স্থায়ীভাবে মুছবেন?'
+            : confirmAction?.kind === 'clear_demo'
+              ? 'সব স্যাম্পল ডেমো ডাটা ক্লিয়ার করবেন?'
+              : 'ডেমো ডাটা রিসেট করবেন?'
+        }
+        message={
+          confirmAction?.kind === 'delete_account'
+            ? `${confirmAction.name} (${confirmAction.email}) এর লগইন এক্সেস তালিকা থেকে স্থায়ীভাবে মুছে যাবে।`
+            : confirmAction?.kind === 'clear_demo'
+              ? 'সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ লগ, ভ্যান ডেলিভারি ও টেস্ট খরচ স্থায়ীভাবে মুছে যাবে। প্রোডাক্ট ও স্টাফ প্রোফাইল অক্ষুণ্ণ থাকবে।'
+              : 'বর্তমান সব এন্ট্রি মুছে শুরু থেকে ডেমো ডাটা আবার লোড হবে।'
+        }
+        confirmLabel={
+          confirmAction?.kind === 'delete_account'
+            ? 'হ্যাঁ, মুছে ফেলুন'
+            : confirmAction?.kind === 'clear_demo'
+              ? 'হ্যাঁ, সব ডেমো ক্লিয়ার করুন'
+              : 'হ্যাঁ, রিসেট করুন'
+        }
+        tone="danger"
+        onConfirm={() => {
+          if (confirmAction?.kind === 'delete_account') {
+            void handleDeleteAccount(confirmAction.email);
+          } else if (confirmAction?.kind === 'clear_demo') {
+            clearSampleDemoData();
+            setDemoClearedMsg('সব স্যাম্পল ডেমো ডাটা সফলভাবে ক্লিয়ার করা হয়েছে!');
+          } else if (confirmAction?.kind === 'reset_all') {
+            resetAllData();
+          }
+          setConfirmAction(null);
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 };

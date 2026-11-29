@@ -11,7 +11,8 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS, DIE_TYPES, MACHINE_LIST } from '../../data/seedData';
 import type { MakingOrder, PaymentMethod, ProductionShift } from '../../types';
-import { formatBDT, normalizeBdPhone, toEnDigits } from '../../utils/format';
+import { formatBDT, normalizeBdPhone, toEnDigits, todayBdDate } from '../../utils/format';
+import { ConfirmModal } from './ConfirmModal';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Bank', 'bKash', 'Nagad', 'Rocket'];
 
@@ -40,10 +41,15 @@ export const ProductionMakingTab: React.FC = () => {
   const [subTab, setSubTab] = useState<'production' | 'making' | 'returns'>('production');
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    entityType: 'production' | 'making_order' | 'return_damage';
+    id: string;
+    title: string;
+    detail: string;
+  } | null>(null);
 
   // 1. Daily Production State
-  const [prodDate, setProdDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [prodDate, setProdDate] = useState(() => todayBdDate());
   const [machineName, setMachineName] = useState<string>(MACHINE_LIST[0]);
   const [shift, setShift] = useState<ProductionShift>('day');
   const [customShiftLabel, setCustomShiftLabel] = useState('');
@@ -73,7 +79,7 @@ export const ProductionMakingTab: React.FC = () => {
   const [mkBankName, setMkBankName] = useState(BD_BANKS[0]);
   const [mkSenderNumber, setMkSenderNumber] = useState('');
   const [mkTrxId, setMkTrxId] = useState('');
-  const [mkDate, setMkDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [mkDate, setMkDate] = useState(() => todayBdDate());
   const [mkNote, setMkNote] = useState('');
 
   // Inline Making Order Payment Collect
@@ -83,7 +89,7 @@ export const ProductionMakingTab: React.FC = () => {
   const [payBankName, setPayBankName] = useState(BD_BANKS[0]);
   const [paySenderNumber, setPaySenderNumber] = useState('');
   const [payTrxId, setPayTrxId] = useState('');
-  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(() => todayBdDate());
   const [payNote, setPayNote] = useState('');
 
   // 3. Return / Damage State
@@ -97,10 +103,10 @@ export const ProductionMakingTab: React.FC = () => {
   const [rdQtyInput, setRdQtyInput] = useState('');
   const [rdRateInput, setRdRateInput] = useState(String(products[0]?.retailPrice ?? 90));
   const [rdMode, setRdMode] = useState<'money_less' | 'replacement'>('money_less');
-  const [rdDate, setRdDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rdDate, setRdDate] = useState(() => todayBdDate());
   const [rdNote, setRdNote] = useState('');
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayBdDate();
 
   const formatShiftLabel = (s: ProductionShift, custom?: string) => {
     if (s === 'day') return 'দিন শিফট';
@@ -490,7 +496,7 @@ export const ProductionMakingTab: React.FC = () => {
                   </datalist>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <span className="text-[10px] text-slate-500 block">ভালো মাল (পিস)</span>
                     <input
@@ -657,36 +663,23 @@ export const ProductionMakingTab: React.FC = () => {
                           <span className="font-mono font-bold text-slate-900 mr-2">
                             {log.netGoodQty} পিস
                           </span>
-                          {canDelete &&
-                            (confirmDeleteId === log.id ? (
-                              <span className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    archiveAndDeleteRecord('production', log.id);
-                                    setConfirmDeleteId(null);
-                                  }}
-                                  className="px-2 py-0.5 bg-rose-700 text-white rounded text-[10px]"
-                                >
-                                  নিশ্চিত
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
-                                >
-                                  না
-                                </button>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(log.id)}
-                                className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            ))}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDelete({
+                                  entityType: 'production',
+                                  id: log.id,
+                                  title: 'প্রোডাকশন লগ ডিলিট করবেন?',
+                                  detail: `${log.date} · ${log.machineName} · ${log.dieName} (${log.netGoodQty} পিস)`,
+                                })
+                              }
+                              title="আর্কাইভ ডিলিট"
+                              className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -735,7 +728,7 @@ export const ProductionMakingTab: React.FC = () => {
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
               />
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পরিমাণ</span>
                   <input
@@ -769,7 +762,7 @@ export const ProductionMakingTab: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">অ্যাডভান্স জমা (৳)</span>
                   <input
@@ -893,36 +886,23 @@ export const ProductionMakingTab: React.FC = () => {
                       <option value="Completed">Completed</option>
                       <option value="Delivered">Delivered</option>
                     </select>
-                    {canDelete &&
-                      (confirmDeleteId === mo.id ? (
-                        <span className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              archiveAndDeleteRecord('making_order', mo.id);
-                              setConfirmDeleteId(null);
-                            }}
-                            className="px-2 py-1 bg-rose-700 text-white rounded text-[10px]"
-                          >
-                            নিশ্চিত
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="px-1.5 py-1 border border-slate-300 rounded text-[10px]"
-                          >
-                            না
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(mo.id)}
-                          className="p-1.5 border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      ))}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDelete({
+                            entityType: 'making_order',
+                            id: mo.id,
+                            title: 'মেকিং অর্ডার ডিলিট করবেন?',
+                            detail: `${mo.companyName} · ${mo.productDescription} (${formatBDT(mo.totalAmount)})`,
+                          })
+                        }
+                        title="আর্কাইভ ডিলিট"
+                        className="p-1.5 border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -975,7 +955,7 @@ export const ProductionMakingTab: React.FC = () => {
                       onSubmit={(e) => handleMakingCollectSubmit(e, mo.id)}
                       className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg space-y-2"
                     >
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="number"
                           min={1}
@@ -1172,7 +1152,7 @@ export const ProductionMakingTab: React.FC = () => {
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
               />
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <span className="text-[10px] text-slate-500 block">পরিমাণ (পিস)</span>
                   <input
@@ -1269,36 +1249,23 @@ export const ProductionMakingTab: React.FC = () => {
                         <span className="font-mono font-bold text-rose-700 mr-2">
                           {formatBDT(rd.totalAmount)}
                         </span>
-                        {canDelete &&
-                          (confirmDeleteId === rd.id ? (
-                            <span className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  archiveAndDeleteRecord('return_damage', rd.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="px-2 py-0.5 bg-rose-700 text-white rounded text-[10px]"
-                              >
-                                নিশ্চিত
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="px-1.5 py-0.5 border border-slate-300 rounded text-[10px]"
-                              >
-                                না
-                              </button>
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(rd.id)}
-                              className="p-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          ))}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDelete({
+                                entityType: 'return_damage',
+                                id: rd.id,
+                                title: 'রিটার্ন / ড্যামেজ এন্ট্রি মুছবেন?',
+                                detail: `${rd.partyName} · ${rd.productDescription} (${rd.qty} পিস)`,
+                              })
+                            }
+                            title="আর্কাইভ ডিলিট"
+                            className="p-1.5 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 inline-flex"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1308,6 +1275,22 @@ export const ProductionMakingTab: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmDelete)}
+        title={confirmDelete?.title ?? 'এন্ট্রি ডিলিট করবেন?'}
+        message="ডিলিট করলে এই রেকর্ড হিসাব থেকে বাদ যাবে এবং রিকভারি আর্কাইভে জমা থাকবে।"
+        detail={confirmDelete?.detail}
+        confirmLabel="হ্যাঁ, ডিলিট করুন"
+        tone="danger"
+        onConfirm={() => {
+          if (confirmDelete) {
+            archiveAndDeleteRecord(confirmDelete.entityType, confirmDelete.id);
+          }
+          setConfirmDelete(null);
+        }}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   );
 };

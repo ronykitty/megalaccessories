@@ -58,7 +58,7 @@ import type {
   VanDeliveryLog,
   VanDriver,
 } from '../types';
-import { getDaysInMonth } from '../utils/format';
+import { getDaysInMonth, todayBdDate } from '../utils/format';
 
 export interface CartLine {
   productId: string;
@@ -104,6 +104,42 @@ const CART_STORAGE_KEY = 'megal_accessories_cart_v3';
 const WISHLIST_STORAGE_KEY = 'megal_accessories_wishlist_v3';
 const ADMIN_SESSION_STORAGE_KEY = 'megal_admin_session_v1';
 const LAST_LOCAL_WRITE_KEY = 'megal_last_local_write_v1';
+const SYNC_CHANNEL_NAME = 'megal_erp_sync_v1';
+
+function normalizeLoadedSettings(raw: Partial<StoreSettings> | undefined, base: StoreSettings): StoreSettings {
+  const mergedSettings: StoreSettings = { ...base, ...(raw ?? {}) };
+  if (mergedSettings.phone === '01711-004820' || !mergedSettings.phone) {
+    mergedSettings.phone = DEFAULT_SETTINGS.phone;
+    mergedSettings.whatsapp = DEFAULT_SETTINGS.whatsapp;
+    mergedSettings.bkashNumber = DEFAULT_SETTINGS.bkashNumber;
+    mergedSettings.nagadNumber = DEFAULT_SETTINGS.nagadNumber;
+    mergedSettings.rocketNumber = DEFAULT_SETTINGS.rocketNumber;
+  }
+  if (!mergedSettings.managerPhone) {
+    mergedSettings.managerPhone = DEFAULT_SETTINGS.managerPhone;
+  }
+  // Auto-migrate legacy WhatsApp number to official manager WhatsApp 01732749302
+  if (!mergedSettings.whatsapp || mergedSettings.whatsapp.replace(/\D/g, '').endsWith('1971949486')) {
+    mergedSettings.whatsapp = DEFAULT_SETTINGS.whatsapp;
+  }
+  if (
+    mergedSettings.insideDhakaFee === 100 &&
+    mergedSettings.outsideDhakaFee === 200 &&
+    mergedSettings.transportBookingFee === 300
+  ) {
+    mergedSettings.insideDhakaFee = 0;
+    mergedSettings.outsideDhakaFee = 0;
+    mergedSettings.transportBookingFee = 0;
+  }
+  if (
+    mergedSettings.chawkAddress.includes('চকবাজার প্লাস্টিক মার্কেট') ||
+    mergedSettings.address.includes('কামরাঙ্গীরচর')
+  ) {
+    mergedSettings.chawkAddress = DEFAULT_SETTINGS.chawkAddress;
+    mergedSettings.address = DEFAULT_SETTINGS.address;
+  }
+  return mergedSettings;
+}
 
 function loadAdminSession(): { token: string | null; user: AuthUser | null } {
   try {
@@ -125,33 +161,7 @@ function loadInitialState(): PersistedState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
-      const mergedSettings: StoreSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) };
-      if (mergedSettings.phone === '01711-004820' || !mergedSettings.phone) {
-        mergedSettings.phone = DEFAULT_SETTINGS.phone;
-        mergedSettings.whatsapp = DEFAULT_SETTINGS.whatsapp;
-        mergedSettings.bkashNumber = DEFAULT_SETTINGS.bkashNumber;
-        mergedSettings.nagadNumber = DEFAULT_SETTINGS.nagadNumber;
-        mergedSettings.rocketNumber = DEFAULT_SETTINGS.rocketNumber;
-      }
-      if (!mergedSettings.managerPhone) {
-        mergedSettings.managerPhone = DEFAULT_SETTINGS.managerPhone;
-      }
-      if (
-        mergedSettings.insideDhakaFee === 100 &&
-        mergedSettings.outsideDhakaFee === 200 &&
-        mergedSettings.transportBookingFee === 300
-      ) {
-        mergedSettings.insideDhakaFee = 0;
-        mergedSettings.outsideDhakaFee = 0;
-        mergedSettings.transportBookingFee = 0;
-      }
-      if (
-        mergedSettings.chawkAddress.includes('চকবাজার প্লাস্টিক মার্কেট') ||
-        mergedSettings.address.includes('কামরাঙ্গীরচর')
-      ) {
-        mergedSettings.chawkAddress = DEFAULT_SETTINGS.chawkAddress;
-        mergedSettings.address = DEFAULT_SETTINGS.address;
-      }
+      const mergedSettings = normalizeLoadedSettings(parsed.settings, DEFAULT_SETTINGS);
       return {
         products: parsed.products ?? INITIAL_PRODUCTS,
         orders: parsed.orders ?? INITIAL_ORDERS,
@@ -262,6 +272,9 @@ interface StoreContextValue extends PersistedState {
     paidAmount?: number;
     note: string;
   }) => { ok: boolean; error?: string };
+  recordOpeningStockBatch: (
+    entries: Array<{ productId: string; mode: 'set' | 'add'; qty: number; note?: string }>
+  ) => { ok: boolean; count: number; error?: string };
 
   // Staff & Payroll
   addStaffMember: (staff: Omit<StaffMember, 'id'>) => void;
@@ -409,6 +422,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const suppressNextLocalPersistRef = useRef<boolean>(false);
   const suppressNextCloudPushRef = useRef<boolean>(false);
   const initialRenderDoneRef = useRef<boolean>(false);
+  const lastCloudPushMsRef = useRef<number>(0);
+  const latestStateRef = useRef<PersistedState>(state);
+  latestStateRef.current = state;
 
   const [initialAdminSession] = useState(loadAdminSession);
   const [authToken, setAuthToken] = useState<string | null>(initialAdminSession.token);
@@ -486,6 +502,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return;
     }
     let cancelled = false;
+    let realtimeChannel: ReturnType<typeof client.channel> | null = null;
+
+    const applyCloudSnapshot = (cfg: Partial<PersistedState>, updatedAt?: string) => {
+      if (!Array.isArray(cfg.products) || !Array.isArray(cfg.orders)) return;
+      const cloudMs = updatedAt ? Date.parse(String(updatedAt)) : 0;
+      if (cloudMs > 0 && cloudMs <= lastCloudPushMsRef.current + 400) {
+        return;
+      }
+      suppressNextCloudPushRef.current = true;
+      try {
+        if (cloudMs > 0) {
+          localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(cloudMs));
+        }
+      } catch {
+        // ignore
+      }
+      setState((prev) => ({
+        ...prev,
+        ...cfg,
+        settings: normalizeLoadedSettings(cfg.settings, prev.settings),
+      }));
+    };
+
     (async () => {
       try {
         const { error } = await client.from('products').select('id').limit(1);
@@ -507,23 +546,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 const shouldHydrate =
                   !authToken || !hadLocalStorageOnBoot.current || (cloudMs > 0 && cloudMs > localMs);
                 if (shouldHydrate) {
-                  suppressNextCloudPushRef.current = true;
-                  try {
-                    if (cloudMs > 0) {
-                      localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(cloudMs));
-                    }
-                  } catch {
-                    // ignore
-                  }
-                  setState((prev) => ({
-                    ...prev,
-                    ...cfg,
-                    settings: { ...prev.settings, ...(cfg.settings ?? {}) },
-                  }));
+                  applyCloudSnapshot(cfg, snap.updated_at ? String(snap.updated_at) : undefined);
                 }
               }
             }
           }
+
+          // Real-time Supabase listener so updates from manager phone reach /staff or another phone immediately
+          realtimeChannel = client
+            .channel('erp-cloud-snapshot-sync')
+            .on(
+              'postgres_changes',
+              {
+                event: '*',
+                schema: 'public',
+                table: 'app_settings',
+                filter: 'id=eq.erp_cloud_snapshot_v1',
+              },
+              (payload) => {
+                const row = (payload.new ?? {}) as { config?: Partial<PersistedState>; updated_at?: string };
+                if (row.config && typeof row.config === 'object') {
+                  applyCloudSnapshot(row.config, row.updated_at);
+                }
+              }
+            )
+            .subscribe();
         } else if (error.code === 'PGRST205' || error.message.includes('schema cache')) {
           setSupabaseStatus('tables_missing');
         } else {
@@ -535,29 +582,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     })();
     return () => {
       cancelled = true;
+      if (realtimeChannel) {
+        void client.removeChannel(realtimeChannel);
+      }
     };
   }, [authToken, state.settings.supabaseUrl, state.settings.supabaseAnonKey]);
 
-  // Real-time same-browser cross-tab sync (so /admin updates immediately appear in /staff tab)
+  // Real-time same-browser cross-tab sync (storage event + BroadcastChannel)
   useEffect(() => {
+    const applyExternalPayload = (parsed: Partial<PersistedState>) => {
+      if (!Array.isArray(parsed.products) || !Array.isArray(parsed.orders)) return;
+      suppressNextLocalPersistRef.current = true;
+      suppressNextCloudPushRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        ...parsed,
+        settings: normalizeLoadedSettings(parsed.settings, prev.settings),
+      }));
+    };
+
     const onStorage = (e: StorageEvent) => {
       if (e.key !== STORAGE_KEY || !e.newValue) return;
       try {
-        const parsed = JSON.parse(e.newValue) as Partial<PersistedState>;
-        if (!Array.isArray(parsed.products) || !Array.isArray(parsed.orders)) return;
-        suppressNextLocalPersistRef.current = true;
-        suppressNextCloudPushRef.current = true;
-        setState((prev) => ({
-          ...prev,
-          ...parsed,
-          settings: { ...prev.settings, ...(parsed.settings ?? {}) },
-        }));
+        applyExternalPayload(JSON.parse(e.newValue) as Partial<PersistedState>);
       } catch {
         // ignore malformed storage event
       }
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      bc.onmessage = (ev: MessageEvent<Partial<PersistedState>>) => {
+        if (ev.data && typeof ev.data === 'object') {
+          applyExternalPayload(ev.data);
+        }
+      };
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      if (bc) bc.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -569,6 +636,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       if (initialRenderDoneRef.current) {
         localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(Date.now()));
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel(SYNC_CHANNEL_NAME);
+          bc.postMessage(state);
+          bc.close();
+        }
       } else {
         initialRenderDoneRef.current = true;
       }
@@ -577,7 +649,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [state]);
 
-  // Debounced auto-sync of ERP snapshot to Supabase when connected & authenticated
+  // Fast auto-sync of ERP snapshot to Supabase when connected & authenticated (plus flush on pagehide)
   useEffect(() => {
     if (supabaseStatus !== 'connected' || !authToken) return;
     if (suppressNextCloudPushRef.current) {
@@ -586,10 +658,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
     if (!client) return;
-    const timer = setTimeout(() => {
-      const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = state.settings;
-      const snapshot = { ...state, settings: safeSettings };
-      const nowIso = new Date().toISOString();
+
+    let pushed = false;
+    const pushSnapshot = () => {
+      if (pushed) return;
+      pushed = true;
+      const snapState = latestStateRef.current;
+      const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = snapState.settings;
+      const snapshot = { ...snapState, settings: safeSettings };
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      lastCloudPushMsRef.current = nowMs;
       void client
         .from('app_settings')
         .upsert(
@@ -603,14 +682,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .then(({ error }) => {
           if (!error) {
             try {
-              localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(Date.parse(nowIso) || Date.now()));
+              localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(nowMs));
             } catch {
               // ignore
             }
           }
         });
-    }, 500);
-    return () => clearTimeout(timer);
+    };
+
+    const timer = setTimeout(pushSnapshot, 150);
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') pushSnapshot();
+    };
+    window.addEventListener('pagehide', pushSnapshot);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', pushSnapshot);
+      document.removeEventListener('visibilitychange', onHide);
+    };
   }, [authToken, state, supabaseStatus]);
 
   useEffect(() => {
@@ -731,8 +821,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const subtotal = input.items.reduce((acc, i) => acc + i.lineTotal, 0);
       const netTotal = Math.max(0, subtotal - input.discountTotal + input.deliveryFee);
       const nowIso = new Date().toISOString();
-      const todayStr = nowIso.slice(0, 10);
-      const ym = `${new Date().getFullYear().toString().slice(-2)}${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+      const todayStr = todayBdDate();
+      const ym = `${todayStr.slice(2, 4)}${todayStr.slice(5, 7)}`;
       const orderCode = `MGL-${ym}-${Math.floor(1000 + Math.random() * 9000)}`;
       const rawPaid =
         input.paidAmount !== undefined
@@ -982,6 +1072,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               .reduce((s, i) => s + i.qty, 0);
             return qty > 0 ? { ...p, stockQty: Math.max(0, p.stockQty - qty) } : p;
           });
+          const matchedCust = prev.customers.find(
+            (c) => c.phone.replace(/\s+/g, '') === cleanPhone
+          );
           nextCustomers = prev.customers.map((c) =>
             c.phone.replace(/\s+/g, '') === cleanPhone
               ? {
@@ -992,6 +1085,39 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 }
               : c
           );
+          if (
+            orderDue > 0 &&
+            !prev.bakiTransactions.some(
+              (b) => b.id.startsWith('bk-ord-') && b.note.includes(target.orderCode)
+            )
+          ) {
+            const totalQty = target.items.reduce((s, i) => s + i.qty, 0);
+            const avgRate =
+              totalQty > 0 ? Math.round((target.netTotal / totalQty) * 100) / 100 : target.netTotal;
+            nextBaki = [
+              {
+                id: `bk-ord-${Date.now()}`,
+                customerId: matchedCust?.id ?? target.customerId ?? `cust-${Date.now()}`,
+                customerName: target.customerName,
+                customerPhone: target.customerPhone,
+                type: 'sale_due',
+                description: target.items.map((i) => `${i.name} × ${i.qty}`).join(', '),
+                qty: totalQty,
+                rate: avgRate,
+                totalAmount: target.netTotal,
+                paidAmount: target.paidAmount,
+                paymentMethod: target.paymentMethod,
+                bankName: target.bankName,
+                senderNumber: target.senderNumber,
+                trxId: target.trxId,
+                note: `চালান ${target.orderCode} থেকে বাকি`,
+                date: todayBdDate(),
+                recordedBy: authUser?.name ?? 'System',
+                createdAt: nowIso,
+              },
+              ...prev.bakiTransactions,
+            ];
+          }
         }
 
         const nextOrders = prev.orders.map((o) =>
@@ -1196,6 +1322,67 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return { ok: true };
     },
     [authUser, state.products, state.suppliers]
+  );
+
+  // Opening / Previous Warehouse Stock Entry (no supplier debt or cash outflow)
+  const recordOpeningStockBatch = useCallback(
+    (
+      entries: Array<{ productId: string; mode: 'set' | 'add'; qty: number; note?: string }>
+    ): { ok: boolean; count: number; error?: string } => {
+      const valid = entries.filter((e) => Number.isFinite(e.qty) && e.qty >= 0);
+      if (!valid.length) {
+        return { ok: false, count: 0, error: 'সঠিক স্টক পরিমাণ দিন।' };
+      }
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      let appliedCount = 0;
+
+      setState((prev) => {
+        const nextProducts = [...prev.products];
+        const newMovements: StockMovement[] = [];
+        const details: string[] = [];
+
+        valid.forEach((item, idx) => {
+          const pIdx = nextProducts.findIndex((p) => p.id === item.productId);
+          if (pIdx < 0) return;
+          const prod = nextProducts[pIdx];
+          const targetStock =
+            item.mode === 'set' ? Math.max(0, Math.round(item.qty)) : Math.max(0, prod.stockQty + Math.round(item.qty));
+          const delta = targetStock - prod.stockQty;
+          if (delta === 0) return;
+          appliedCount++;
+          nextProducts[pIdx] = { ...prod, stockQty: targetStock };
+          newMovements.push({
+            id: `mov-op-${Date.now()}-${idx}`,
+            productId: prod.id,
+            productName: prod.name,
+            sku: prod.sku,
+            type: delta >= 0 ? 'in' : 'out',
+            qtyDelta: delta,
+            unitCost: prod.purchaseCost,
+            note: item.note?.trim() || 'পূর্বের মজুদ / ওপেনিং স্টক',
+            performedBy: actor,
+            createdAt: nowIso,
+          });
+          details.push(`${prod.sku}: ${delta > 0 ? `+${delta}` : delta} (মোট ${targetStock})`);
+        });
+
+        if (newMovements.length === 0) return prev;
+        return {
+          ...prev,
+          products: nextProducts,
+          movements: [...newMovements, ...prev.movements],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            'পূর্বের মজুদ / ওপেনিং স্টক',
+            details.join(', ')
+          ),
+        };
+      });
+
+      return { ok: true, count: appliedCount };
+    },
+    [authUser]
   );
 
   // Staff & Payroll Actions
@@ -2109,6 +2296,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             snapshotData = item as unknown as Record<string, unknown>;
             patch.dailyCashIns = prev.dailyCashIns.filter((d) => d.id !== id);
           }
+        } else if (entityType === 'staff_ledger') {
+          const item = prev.staffLedger.find((s) => s.id === id);
+          if (item) {
+            label = `স্টাফ লেনদেন: ${item.staffName}`;
+            summary = `${item.note} · ${item.date} · ৳${item.amount}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.staffLedger = prev.staffLedger.filter((s) => s.id !== id);
+          }
+        } else if (entityType === 'stock_movement') {
+          const item = prev.movements.find((m) => m.id === id);
+          if (item) {
+            label = `স্টক মুভমেন্ট: ${item.productName}`;
+            summary = `${item.qtyDelta > 0 ? `+${item.qtyDelta}` : item.qtyDelta} পিস · ${item.note}`;
+            snapshotData = item as unknown as Record<string, unknown>;
+            patch.movements = prev.movements.filter((m) => m.id !== id);
+            patch.products = prev.products.map((p) =>
+              p.id === item.productId
+                ? { ...p, stockQty: Math.max(0, p.stockQty - item.qtyDelta) }
+                : p
+            );
+            if (item.type === 'in' && item.supplierId) {
+              const billed = Math.max(0, item.qtyDelta) * (item.unitCost || 0);
+              const paid = item.paidAmount ?? 0;
+              const due = item.dueAmount ?? 0;
+              patch.suppliers = prev.suppliers.map((s) =>
+                s.id === item.supplierId
+                  ? {
+                      ...s,
+                      totalBilled: Math.max(0, s.totalBilled - billed),
+                      totalPaid: Math.max(0, s.totalPaid - paid),
+                      balanceDue: Math.max(0, s.balanceDue - due),
+                    }
+                  : s
+              );
+            }
+          }
         }
 
         if (!snapshotData) return prev;
@@ -2223,6 +2446,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!prev.dailyCashIns.some((d) => d.id === obj.id)) {
             patch.dailyCashIns = [obj, ...prev.dailyCashIns];
           }
+        } else if (target.entityType === 'staff_ledger') {
+          const obj = data as unknown as StaffLedgerEntry;
+          if (!prev.staffLedger.some((s) => s.id === obj.id)) {
+            patch.staffLedger = [obj, ...prev.staffLedger];
+          }
+        } else if (target.entityType === 'stock_movement') {
+          const obj = data as unknown as StockMovement;
+          if (!prev.movements.some((m) => m.id === obj.id)) {
+            patch.movements = [obj, ...prev.movements];
+            patch.products = prev.products.map((p) =>
+              p.id === obj.productId
+                ? { ...p, stockQty: Math.max(0, p.stockQty + obj.qtyDelta) }
+                : p
+            );
+            if (obj.type === 'in' && obj.supplierId) {
+              const billed = Math.max(0, obj.qtyDelta) * (obj.unitCost || 0);
+              const paid = obj.paidAmount ?? 0;
+              const due = obj.dueAmount ?? 0;
+              patch.suppliers = prev.suppliers.map((s) =>
+                s.id === obj.supplierId
+                  ? {
+                      ...s,
+                      totalBilled: s.totalBilled + billed,
+                      totalPaid: s.totalPaid + paid,
+                      balanceDue: s.balanceDue + due,
+                    }
+                  : s
+              );
+            }
+          }
         }
 
         return {
@@ -2324,7 +2577,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           amount,
           paymentMethod,
           bankName: paymentMethod === 'Bank' ? bankName : undefined,
-          date: nowIso.slice(0, 10),
+          date: todayBdDate(),
           note: note?.trim() || 'সাপ্লায়ার পেমেন্ট',
           recordedBy: authUser?.name ?? 'Manager',
           createdAt: nowIso,
@@ -2469,7 +2722,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       makingOrders: json.makingOrders ?? prev.makingOrders,
       dailyCashIns: json.dailyCashIns ?? prev.dailyCashIns,
       deletedItems: json.deletedItems ?? prev.deletedItems,
-      settings: { ...DEFAULT_SETTINGS, ...(json.settings ?? {}) },
+      settings: normalizeLoadedSettings(json.settings, DEFAULT_SETTINGS),
     }));
     return true;
   }, []);
@@ -2623,7 +2876,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setState((prev) => ({
         ...prev,
         ...cfg,
-        settings: { ...prev.settings, ...(cfg.settings ?? {}) },
+        settings: normalizeLoadedSettings(cfg.settings, prev.settings),
       }));
       return { ok: true, message: 'Supabase ক্লাউড থেকে সকল ERP ডাটা সফলভাবে লোড হয়েছে।' };
     } catch (err) {
@@ -2653,6 +2906,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateProduct,
         deleteProduct,
         recordStockMovement,
+        recordOpeningStockBatch,
         addStaffMember,
         updateStaffMember,
         recordStaffLedgerEntry,
