@@ -214,8 +214,8 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
     settingsOnly?: boolean;
   }> = [
     { id: 'overview', label: 'ড্যাশবোর্ড', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'daily_khata', label: 'প্রতিদিন খাতা (দৈনিক এন্ট্রি)', icon: <NotebookPen className="w-4 h-4" /> },
     { id: 'pos', label: 'অর্ডার ও ডেলিভারি চালান', icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'daily_khata', label: 'প্রতিদিন খাতা (আয়-ব্যয়)', icon: <NotebookPen className="w-4 h-4" /> },
     { id: 'production', label: 'প্রোডাকশন, মেকিং ও রিটার্ন', icon: <Cog className="w-4 h-4" /> },
     { id: 'inventory', label: 'ইনভেন্টরি ও স্টক', icon: <Boxes className="w-4 h-4" /> },
     { id: 'baki', label: 'বাকি খাতা', icon: <BookOpen className="w-4 h-4" /> },
@@ -232,7 +232,7 @@ export const ErpAdminPortal: React.FC<ErpAdminPortalProps> = ({ onNavigateStoref
     },
     {
       id: 'settings',
-      label: 'সেটিংস, এক্সেস ও ডেমো ক্লিয়ার',
+      label: 'সেটিংস, এক্সেস ও ফ্যাক্টরি রিসেট',
       icon: <Settings className="w-4 h-4" />,
       settingsOnly: true,
     },

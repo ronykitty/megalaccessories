@@ -92,7 +92,11 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       });
 
     bakiTransactions
-      .filter((b) => b.type === 'payment_received')
+      .filter(
+        (b) =>
+          b.type === 'payment_received' ||
+          (b.type === 'sale_due' && !b.id.startsWith('bk-ord-') && b.paidAmount > 0)
+      )
       .forEach((b) => {
         if (isBankChannel(b.paymentMethod)) bankIn += b.paidAmount;
         else cashIn += b.paidAmount;
@@ -170,7 +174,10 @@ export const ErpOverviewTab: React.FC<ErpOverviewTabProps> = ({ role, onNavigate
       const bakiCollected = bakiTransactions
         .filter((b) => {
           const t = new Date(`${b.date}T12:00:00+06:00`).getTime();
-          return b.type === 'payment_received' && t >= startMs && t <= endMs;
+          const isCollected =
+            b.type === 'payment_received' ||
+            (b.type === 'sale_due' && !b.id.startsWith('bk-ord-') && b.paidAmount > 0);
+          return isCollected && t >= startMs && t <= endMs;
         })
         .reduce((s, b) => s + b.paidAmount, 0);
 

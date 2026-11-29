@@ -107,7 +107,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
         else cashIn += o.paidAmount;
       });
     bakiTransactions
-      .filter((b) => b.type === 'payment_received')
+      .filter(
+        (b) =>
+          b.type === 'payment_received' ||
+          (b.type === 'sale_due' && !b.id.startsWith('bk-ord-') && b.paidAmount > 0)
+      )
       .forEach((b) => {
         if (isBankChannel(b.paymentMethod)) bankIn += b.paidAmount;
         else cashIn += b.paidAmount;
@@ -202,7 +206,12 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     const salesTotal = validOrders.reduce((s, o) => s + o.netTotal, 0);
     const salesPaid = validOrders.reduce((s, o) => s + o.paidAmount, 0);
     const bakiCollected = bakiTransactions
-      .filter((b) => b.type === 'payment_received' && inRangeIso(b.date))
+      .filter(
+        (b) =>
+          (b.type === 'payment_received' ||
+            (b.type === 'sale_due' && !b.id.startsWith('bk-ord-') && b.paidAmount > 0)) &&
+          inRangeIso(b.date)
+      )
       .reduce((s, b) => s + b.paidAmount, 0);
 
     const makingCollected = makingOrders
@@ -614,7 +623,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                 </div>
                 {reportData.dailyCashInCollected > 0 && (
                   <div className="flex justify-between">
-                    <span className="text-slate-700">প্রতিদিন খাতা (রনি/মালিক ও হাওলাদ জমা)</span>
+                    <span className="text-slate-700">প্রতিদিন খাতা (হাওলাদ ও নগদ জমা)</span>
                     <span className="font-mono font-bold tabular-nums text-emerald-800">
                       +{formatBDT(reportData.dailyCashInCollected)}
                     </span>

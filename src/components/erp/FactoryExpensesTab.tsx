@@ -22,12 +22,17 @@ import {
 import { useStore } from '../../context/StoreContext';
 import {
   BD_BANKS,
-  DICE_MACHINE_TYPES,
   LOAD_UNLOAD_MATERIALS,
   LOGO_ICON_512,
-  WORKSHOP_WORK_TYPES,
 } from '../../data/seedData';
-import type { ExpenseCategory, PaymentMethod, VanDeliveryLog, VanDriver } from '../../types';
+import type {
+  BankLoan,
+  CustomSuggestionBucket,
+  ExpenseCategory,
+  PaymentMethod,
+  VanDeliveryLog,
+  VanDriver,
+} from '../../types';
 import {
   compressPhoto,
   formatBDT,
@@ -58,6 +63,7 @@ export const FactoryExpensesTab: React.FC = () => {
     expenses,
     bankLoans,
     staffMembers,
+    customSuggestions,
     authUser,
     authToken,
     addRawMaterialPurchase,
@@ -68,7 +74,10 @@ export const FactoryExpensesTab: React.FC = () => {
     addLoadUnloadEntry,
     addExpense,
     addBankLoan,
+    updateBankLoan,
     recordLoanPayment,
+    addCustomSuggestion,
+    removeCustomSuggestion,
     archiveAndDeleteRecord,
   } = useStore();
 
@@ -127,11 +136,10 @@ export const FactoryExpensesTab: React.FC = () => {
   const [luDate, setLuDate] = useState(() => todayBdDate());
   const [luNote, setLuNote] = useState('');
 
-  // 3 & 4 & 6 & 7. Expenses State (Workshop / Dice & Machine / Monthly / Boss)
-  const [wsSubType, setWsSubType] = useState<string>(WORKSHOP_WORK_TYPES[0]);
-  const [wsCustomSub, setWsCustomSub] = useState('');
-  const [dmSubType, setDmSubType] = useState<string>(DICE_MACHINE_TYPES[0]);
-  const [dmCustomSub, setDmCustomSub] = useState('');
+  // 3 & 4 & 6 & 7. Expenses State (Workshop / Dice-CNC-Shaper / Monthly / License-VAT / Boss)
+  const [wsShopName, setWsShopName] = useState('');
+  const [dmMode, setDmMode] = useState<'cnc' | 'shaper' | 'dice_machine'>('cnc');
+  const [dmWorkName, setDmWorkName] = useState('');
   const [expCat, setExpCat] = useState<ExpenseCategory>('বিদ্যুৎ বিল');
   const [expTitle, setExpTitle] = useState('');
   const [expAmountInput, setExpAmountInput] = useState('');
@@ -139,6 +147,14 @@ export const FactoryExpensesTab: React.FC = () => {
   const [expBankName, setExpBankName] = useState(BD_BANKS[0]);
   const [expDate, setExpDate] = useState(() => todayBdDate());
   const [expNote, setExpNote] = useState('');
+
+  // License, Yearly TIN & Monthly VAT State
+  const [licTitle, setLicTitle] = useState('ট্রেড লাইসেন্স ইয়ারলি রিনিউ ফি');
+  const [licAmountInput, setLicAmountInput] = useState('');
+  const [licDate, setLicDate] = useState(() => todayBdDate());
+  const [licMethod, setLicMethod] = useState<PaymentMethod>('Cash');
+  const [licBankName, setLicBankName] = useState(BD_BANKS[0]);
+  const [licNote, setLicNote] = useState('');
 
   // 5. Van Driver Delivery & Per-Product Rate State
   const [selDriverId, setSelDriverId] = useState(vanDrivers[0]?.id ?? '');
@@ -173,13 +189,24 @@ export const FactoryExpensesTab: React.FC = () => {
   const [newDriverRateInput, setNewDriverRateInput] = useState('2.5');
   const [newDriverPhoto, setNewDriverPhoto] = useState('');
 
-  // Bank Loan Payment State
-  const [loanPayAmount, setLoanPayAmount] = useState('');
-  const [loanPayMethod, setLoanPayMethod] = useState<'Bank' | 'Cash'>('Bank');
-  const [loanPayNote, setLoanPayNote] = useState('');
+  // Bank Loan Payment & Installment Setup State
+  const [loanPayDrafts, setLoanPayDrafts] = useState<
+    Record<string, { amount: string; date: string; method: 'Bank' | 'Cash'; note: string }>
+  >({});
+  const [editingLoan, setEditingLoan] = useState<BankLoan | null>(null);
+  const [editLoanAccountNo, setEditLoanAccountNo] = useState('');
+  const [editLoanTotal, setEditLoanTotal] = useState('');
+  const [editLoanPaidAmt, setEditLoanPaidAmt] = useState('');
+  const [editLoanEmi, setEditLoanEmi] = useState('');
+  const [editLoanPaidInst, setEditLoanPaidInst] = useState('');
+  const [editLoanRemInst, setEditLoanRemInst] = useState('');
+  const [editLoanNextDate, setEditLoanNextDate] = useState('');
+  const [editLoanNote, setEditLoanNote] = useState('');
   const [newBankName, setNewBankName] = useState('');
   const [newLoanTotal, setNewLoanTotal] = useState('');
   const [newLoanEmi, setNewLoanEmi] = useState('');
+  const [newLoanInstCount, setNewLoanInstCount] = useState('');
+  const [newLoanNextDate, setNewLoanNextDate] = useState('');
 
   // Thursday Weekly Cycle & Van Driver Portal Login State
   const currentWeekInfo = useMemo(() => getThursdayWeekInfo(todayBdDate()), []);
@@ -244,6 +271,7 @@ export const FactoryExpensesTab: React.FC = () => {
   const handleRawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!matName.trim() || matKg <= 0) return;
+    addCustomSuggestion('raw_material', matName.trim());
     addRawMaterialPurchase({
       materialName: matName.trim(),
       supplierName: matSup.trim() || 'স্থানীয় সাপ্লায়ার',
@@ -600,11 +628,17 @@ export const FactoryExpensesTab: React.FC = () => {
   const handleExpenseSubmit = (
     category: ExpenseCategory,
     subTypeVal: string | undefined,
-    e: React.FormEvent
+    e: React.FormEvent,
+    suggestionBucket?: CustomSuggestionBucket,
+    customSaveValue?: string
   ) => {
     e.preventDefault();
     const amt = Number(toEnDigits(expAmountInput));
     if (!expTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    if (suggestionBucket) {
+      const valToSave = (customSaveValue ?? expTitle).trim();
+      if (valToSave) addCustomSuggestion(suggestionBucket, valToSave);
+    }
     addExpense({
       category,
       subType: subTypeVal,
@@ -619,6 +653,26 @@ export const FactoryExpensesTab: React.FC = () => {
     setExpAmountInput('');
     setExpNote('');
     showToast(`${category} খাতে ${formatBDT(amt)} খরচ সংরক্ষণ হয়েছে।`);
+  };
+
+  const handleLicenseVatSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(toEnDigits(licAmountInput));
+    if (!licTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    addCustomSuggestion('license_vat', licTitle.trim());
+    addExpense({
+      category: 'লাইসেন্স ও বাৎসরিক কর',
+      subType: licTitle.trim(),
+      title: licTitle.trim(),
+      amount: amt,
+      paymentMethod: licMethod,
+      bankName: licMethod === 'Bank' ? licBankName : undefined,
+      date: licDate,
+      note: licNote.trim(),
+    });
+    setLicAmountInput('');
+    setLicNote('');
+    showToast(`${licTitle.trim()} (${formatBDT(amt)}) সংরক্ষণ হয়েছে।`);
   };
 
   const activeStaff = staffMembers.filter((s) => s.active);
@@ -673,10 +727,10 @@ export const FactoryExpensesTab: React.FC = () => {
           [
             { id: 'raw', label: 'কাঁচামাল / পাউডার', icon: <Factory className="w-3.5 h-3.5" /> },
             { id: 'load_unload', label: 'গাড়ি লোড/আনলোড (৳৫)', icon: <PackageOpen className="w-3.5 h-3.5" /> },
-            { id: 'workshop', label: 'ওয়ার্কশপ', icon: <Wrench className="w-3.5 h-3.5" /> },
-            { id: 'dice_machine', label: 'ডাইশ ও মেশিন', icon: <Cog className="w-3.5 h-3.5" /> },
+            { id: 'workshop', label: 'ওয়ার্কশপ (কাস্টম)', icon: <Wrench className="w-3.5 h-3.5" /> },
+            { id: 'dice_machine', label: 'CNC, শেপায়ার্ড ও ডাইশ', icon: <Cog className="w-3.5 h-3.5" /> },
             { id: 'van', label: 'ভ্যানগাড়ির ৩ ড্রাইভার', icon: <Truck className="w-3.5 h-3.5" /> },
-            { id: 'monthly', label: 'বিদ্যুৎ, ভাড়া, চা ও লোন', icon: <Landmark className="w-3.5 h-3.5" /> },
+            { id: 'monthly', label: 'লোন, বিদ্যুৎ, ভাড়া ও লাইসেন্স/ভ্যাট', icon: <Landmark className="w-3.5 h-3.5" /> },
             { id: 'boss', label: 'বসের খরচ', icon: <User className="w-3.5 h-3.5" /> },
           ] as const
         ).map((t) => (
@@ -709,14 +763,36 @@ export const FactoryExpensesTab: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900">কাঁচামাল ও পাউডার ক্রয় এন্ট্রি</h2>
+            <div className="flex flex-wrap gap-1.5">
+              {(customSuggestions.raw_material ?? []).map((rmSuggest) => (
+                <button
+                  key={rmSuggest}
+                  type="button"
+                  onClick={() => setMatName(rmSuggest)}
+                  className={`px-2 py-1 rounded text-[11px] border ${
+                    matName === rmSuggest
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {rmSuggest}
+                </button>
+              ))}
+            </div>
             <form onSubmit={handleRawSubmit} className="space-y-2.5 text-xs">
               <input
                 required
+                list="rm-suggest-list"
                 placeholder="কাঁচামাল / পাউডারের নাম (যেমন: পিপি দানা / পাউডার)"
                 value={matName}
                 onChange={(e) => setMatName(e.target.value)}
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
               />
+              <datalist id="rm-suggest-list">
+                {(customSuggestions.raw_material ?? []).map((item) => (
+                  <option key={item} value={item} />
+                ))}
+              </datalist>
               <input
                 required
                 placeholder="সাপ্লায়ার / পার্টির নাম"
@@ -1170,47 +1246,74 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Dedicated Workshop Tab */}
+      {/* 3. Dedicated Workshop Tab — Direct Custom Input + Auto-Save Memory */}
       {subTab === 'workshop' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Wrench className="w-4 h-4 text-blue-900" />
-              ওয়ার্কশপ কাজের খরচ এন্ট্রি
+              ওয়ার্কশপ কাস্টম এন্ট্রি (অনেক ওয়ার্কশপ — অটো সেভ হবে)
             </h2>
+
+            {(customSuggestions.workshop ?? []).length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  সেভ করা ওয়ার্কশপ / কাজের নাম (১-ট্যাপে বসান):
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(customSuggestions.workshop ?? []).map((item) => (
+                    <div
+                      key={item}
+                      className={`inline-flex items-center rounded-lg border text-[11px] font-medium ${
+                        wsShopName === item
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setWsShopName(item)}
+                        className="px-2.5 py-1.5 text-left"
+                      >
+                        {item}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeCustomSuggestion('workshop', item)}
+                        className="pr-2 pl-0.5 py-1.5 opacity-60 hover:opacity-100"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <form
-              onSubmit={(e) =>
-                handleExpenseSubmit(
-                  'ওয়ার্কশপ',
-                  wsSubType === '__custom__' ? wsCustomSub.trim() : wsSubType,
-                  e
-                )
-              }
+              onSubmit={(e) => {
+                const wsName = wsShopName.trim() || 'কাস্টম ওয়ার্কশপ';
+                handleExpenseSubmit('ওয়ার্কশপ', wsName, e, 'workshop', wsName);
+              }}
               className="space-y-2.5 text-xs"
             >
               <div>
-                <span className="text-[10px] text-slate-500 block">ওয়ার্কশপ কাজের ধরন</span>
-                <select
-                  value={wsSubType}
-                  onChange={(e) => setWsSubType(e.target.value)}
-                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
-                >
-                  {WORKSHOP_WORK_TYPES.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
-                    </option>
+                <span className="text-[10px] text-slate-500 block mb-1">
+                  ওয়ার্কশপের নাম / কাজের ধরন (কাস্টম লিখুন — একবার লিখলে অটো সেভ হবে)
+                </span>
+                <input
+                  required
+                  list="ws-custom-suggest"
+                  placeholder="যেমন: আল-আমিন ইঞ্জিনিয়ারিং ওয়ার্কশপ / লেদ কাটিং"
+                  value={wsShopName}
+                  onChange={(e) => setWsShopName(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-medium"
+                />
+                <datalist id="ws-custom-suggest">
+                  {(customSuggestions.workshop ?? []).map((w) => (
+                    <option key={w} value={w} />
                   ))}
-                  <option value="__custom__">+ কাস্টম কাজের নাম লিখুন</option>
-                </select>
-                {wsSubType === '__custom__' && (
-                  <input
-                    required
-                    placeholder="কাজের ধরন লিখুন"
-                    value={wsCustomSub}
-                    onChange={(e) => setWsCustomSub(e.target.value)}
-                    className="w-full h-9 px-2.5 mt-1.5 border border-slate-300 rounded-lg"
-                  />
-                )}
+                </datalist>
               </div>
 
               <input
@@ -1282,87 +1385,185 @@ export const FactoryExpensesTab: React.FC = () => {
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="py-3 px-4">তারিখ ও কাজের ধরন</th>
-                  <th className="py-3 px-3">বিবরণ</th>
-                  <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
-                </tr>
-              </thead>
-              <tbody>
-                {expenses
-                  .filter((x) => x.category === 'ওয়ার্কশপ' || x.category === 'ওয়ার্কশপ ও গোডাউন')
-                  .map((ex) => (
-                    <tr key={ex.id} className="border-b border-slate-100">
-                      <td className="py-3 px-4">
-                        <span className="font-semibold text-slate-900 block">
-                          {ex.subType || ex.category}
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-500">
-                          {ex.date} · {ex.paymentMethod || 'Cash'}
-                          {ex.bankName ? ` (${ex.bankName})` : ''}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-slate-700">{ex.title}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
-                        {formatBDT(ex.amount)}
-                        {renderDeleteButton('expense', ex.id)}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-3 px-4">তারিখ ও ওয়ার্কশপ</th>
+                    <th className="py-3 px-3">বিবরণ</th>
+                    <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {expenses
+                    .filter((x) => x.category === 'ওয়ার্কশপ' || x.category === 'ওয়ার্কশপ ও গোডাউন')
+                    .map((ex) => (
+                      <tr key={ex.id} className="border-b border-slate-100">
+                        <td className="py-3 px-4">
+                          <span className="font-semibold text-slate-900 block">
+                            {ex.subType || ex.category}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {ex.date} · {ex.paymentMethod || 'Cash'}
+                            {ex.bankName ? ` (${ex.bankName})` : ''}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-700">{ex.title}</td>
+                        <td className="py-3 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                          {formatBDT(ex.amount)}
+                          {renderDeleteButton('expense', ex.id)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
       )}
 
-      {/* 4. Dedicated Dice & Machine Tab */}
+      {/* 4. Separated CNC, Shaper (শেপায়ার্ড) & Dice/Machine Tab */}
       {subTab === 'dice_machine' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Cog className="w-4 h-4 text-blue-900" />
-              ডাইশ বানানো, রিপেয়ারিং ও মেশিন খরচ
+              CNC, শেপায়ার্ড (Shaper) ও ডাইশ-মেশিন (আলাদা কাস্টম এন্ট্রি)
             </h2>
+
+            {/* Separated Mode Switcher */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-lg text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setDmMode('cnc');
+                  setDmWorkName('');
+                }}
+                className={`h-9 rounded-md font-semibold ${
+                  dmMode === 'cnc' ? 'bg-blue-900 text-white' : 'text-slate-700'
+                }`}
+              >
+                CNC কাস্টম
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDmMode('shaper');
+                  setDmWorkName('');
+                }}
+                className={`h-9 rounded-md font-semibold ${
+                  dmMode === 'shaper' ? 'bg-blue-900 text-white' : 'text-slate-700'
+                }`}
+              >
+                শেপায়ার্ড আলাদা
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDmMode('dice_machine');
+                  setDmWorkName('');
+                }}
+                className={`h-9 rounded-md font-semibold ${
+                  dmMode === 'dice_machine' ? 'bg-blue-900 text-white' : 'text-slate-700'
+                }`}
+              >
+                ডাইশ ও মেশিন
+              </button>
+            </div>
+
+            {(customSuggestions[dmMode] ?? []).length > 0 && (
+              <div className="space-y-1.5 text-xs">
+                <span className="text-[11px] font-semibold text-slate-600 block">
+                  আগের সেভ করা{' '}
+                  {dmMode === 'cnc'
+                    ? 'CNC'
+                    : dmMode === 'shaper'
+                      ? 'শেপায়ার্ড'
+                      : 'ডাইশ ও মেশিন'}{' '}
+                  তালিকা:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(customSuggestions[dmMode] ?? []).map((item) => (
+                    <div
+                      key={item}
+                      className={`inline-flex items-center rounded-lg border text-[11px] font-medium ${
+                        dmWorkName === item
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDmWorkName(item);
+                          if (!expTitle.trim()) setExpTitle(item);
+                        }}
+                        className="px-2.5 py-1.5 text-left"
+                      >
+                        {item}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeCustomSuggestion(dmMode, item)}
+                        className="pr-2 pl-0.5 py-1.5 opacity-60 hover:opacity-100"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <form
-              onSubmit={(e) =>
+              onSubmit={(e) => {
+                const subLabel =
+                  dmMode === 'cnc'
+                    ? `CNC কাজ${dmWorkName.trim() ? ` — ${dmWorkName.trim()}` : ''}`
+                    : dmMode === 'shaper'
+                      ? `শেপায়ার্ড${dmWorkName.trim() ? ` — ${dmWorkName.trim()}` : ''}`
+                      : dmWorkName.trim() || 'ডাইশ ও মেশিন';
                 handleExpenseSubmit(
                   'ডাইশ ও মেশিন',
-                  dmSubType === '__custom__' ? dmCustomSub.trim() : dmSubType,
-                  e
-                )
-              }
+                  subLabel,
+                  e,
+                  dmMode,
+                  dmWorkName.trim() || expTitle.trim()
+                );
+                setDmWorkName('');
+              }}
               className="space-y-2.5 text-xs"
             >
               <div>
-                <span className="text-[10px] text-slate-500 block">ডাইশ ও মেশিন খাত</span>
-                <select
-                  value={dmSubType}
-                  onChange={(e) => setDmSubType(e.target.value)}
-                  className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
-                >
-                  {DICE_MACHINE_TYPES.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
+                <span className="text-[10px] text-slate-500 block mb-1">
+                  {dmMode === 'cnc'
+                    ? 'CNC পার্টির নাম / কাজের ধরন (কাস্টম — অটো সেভ হবে)'
+                    : dmMode === 'shaper'
+                      ? 'শেপায়ার্ড পার্টির নাম / কাজের ধরন (কাস্টম — অটো সেভ হবে)'
+                      : 'ডাইশ / মেশিন খাত (কাস্টম — অটো সেভ হবে)'}
+                </span>
+                <input
+                  required
+                  list={`dm-suggest-${dmMode}`}
+                  placeholder={
+                    dmMode === 'cnc'
+                      ? 'যেমন: ডাইশ CNC কাটিং / পার্টি নাম'
+                      : dmMode === 'shaper'
+                        ? 'যেমন: মেশিন শেপায়ার্ড কাজ / পার্টি নাম'
+                        : 'যেমন: নতুন ডাইশ বানানো / মেরামত'
+                  }
+                  value={dmWorkName}
+                  onChange={(e) => setDmWorkName(e.target.value)}
+                  className="w-full h-10 px-3 border border-slate-300 rounded-lg font-medium"
+                />
+                <datalist id={`dm-suggest-${dmMode}`}>
+                  {(customSuggestions[dmMode] ?? []).map((item) => (
+                    <option key={item} value={item} />
                   ))}
-                  <option value="__custom__">+ কাস্টম খাত লিখুন</option>
-                </select>
-                {dmSubType === '__custom__' && (
-                  <input
-                    required
-                    placeholder="খাতের নাম লিখুন"
-                    value={dmCustomSub}
-                    onChange={(e) => setDmCustomSub(e.target.value)}
-                    className="w-full h-9 px-2.5 mt-1.5 border border-slate-300 rounded-lg"
-                  />
-                )}
+                </datalist>
               </div>
 
               <input
                 required
-                placeholder="বিস্তারিত বিবরণ (যেমন: নতুন ৪ ইঞ্চি ট্রে ডাইশ / CNC কাজ)"
+                placeholder="বিস্তারিত বিবরণ (যেমন: ৪ ইঞ্চি ট্রে ডাইশ / জব বিবরণ)"
                 value={expTitle}
                 onChange={(e) => setExpTitle(e.target.value)}
                 className="w-full h-9 px-3 border border-slate-300 rounded-lg"
@@ -1421,7 +1622,12 @@ export const FactoryExpensesTab: React.FC = () => {
                 type="submit"
                 className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-1.5"
               >
-                <Plus className="w-4 h-4" /> ডাইশ ও মেশিন খরচ সেভ করুন
+                <Plus className="w-4 h-4" />
+                {dmMode === 'cnc'
+                  ? 'CNC খরচ সেভ করুন'
+                  : dmMode === 'shaper'
+                    ? 'শেপায়ার্ড খরচ সেভ করুন'
+                    : 'ডাইশ ও মেশিন খরচ সেভ করুন'}
               </button>
             </form>
           </div>
@@ -1429,36 +1635,36 @@ export const FactoryExpensesTab: React.FC = () => {
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="py-3 px-4">তারিখ ও খাত</th>
-                  <th className="py-3 px-3">বিবরণ</th>
-                  <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
-                </tr>
-              </thead>
-              <tbody>
-                {expenses
-                  .filter((x) => x.category === 'ডাইশ ও মেশিন')
-                  .map((ex) => (
-                    <tr key={ex.id} className="border-b border-slate-100">
-                      <td className="py-3 px-4">
-                        <span className="font-semibold text-blue-950 block">
-                          {ex.subType || ex.category}
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-500">
-                          {ex.date} · {ex.paymentMethod || 'Cash'}
-                          {ex.bankName ? ` (${ex.bankName})` : ''}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-slate-700">{ex.title}</td>
-                      <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
-                        {formatBDT(ex.amount)}
-                        {renderDeleteButton('expense', ex.id)}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-3 px-4">তারিখ ও খাত</th>
+                    <th className="py-3 px-3">বিবরণ</th>
+                    <th className="py-3 px-4 text-right">টাকা ও অ্যাকশন</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {expenses
+                    .filter((x) => x.category === 'ডাইশ ও মেশিন')
+                    .map((ex) => (
+                      <tr key={ex.id} className="border-b border-slate-100">
+                        <td className="py-3 px-4">
+                          <span className="font-semibold text-blue-950 block">
+                            {ex.subType || ex.category}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {ex.date} · {ex.paymentMethod || 'Cash'}
+                            {ex.bankName ? ` (${ex.bankName})` : ''}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-slate-700">{ex.title}</td>
+                        <td className="py-3 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap">
+                          {formatBDT(ex.amount)}
+                          {renderDeleteButton('expense', ex.id)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -2387,24 +2593,36 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 6. Monthly Fixed Bills, Tea & Bank Loan */}
+      {/* 6. Monthly Fixed Bills, Bank Loans (IDLC & BRAC), Trade License, TIN Return & Monthly VAT */}
       {subTab === 'monthly' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Bank Loan Cards */}
+            {/* Bank Loan Cards (IDLC & BRAC) */}
             <div className="lg:col-span-7 space-y-4">
               {bankLoans.map((loan) => {
                 const remaining = Math.max(0, loan.totalLoanAmount - loan.totalPaid);
-                const pct = Math.min(
-                  100,
-                  Math.round((loan.totalPaid / Math.max(1, loan.totalLoanAmount)) * 100)
-                );
+                const pct =
+                  loan.totalLoanAmount > 0
+                    ? Math.min(100, Math.round((loan.totalPaid / loan.totalLoanAmount) * 100))
+                    : 0;
+                const draft = loanPayDrafts[loan.id] ?? {
+                  amount: '',
+                  date: expDate || todayBdDate(),
+                  method: 'Bank' as const,
+                  note: '',
+                };
+                const setDraft = (patch: Partial<typeof draft>) =>
+                  setLoanPayDrafts((prev) => ({
+                    ...prev,
+                    [loan.id]: { ...draft, ...patch },
+                  }));
+
                 return (
                   <div
                     key={loan.id}
                     className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <span className="text-sm font-bold text-slate-900 flex items-center gap-2">
                           <Building2 className="w-4 h-4 text-blue-900" />
@@ -2414,9 +2632,56 @@ export const FactoryExpensesTab: React.FC = () => {
                           A/C: {loan.accountNo} · মাসিক কিস্তি: {formatBDT(loan.monthlyInstallment)}
                         </span>
                       </div>
-                      <span className="text-xs font-mono font-bold text-rose-700">
-                        বকেয়া: {formatBDT(remaining)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-rose-700">
+                          বকেয়া: {formatBDT(remaining)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingLoan(loan);
+                            setEditLoanAccountNo(loan.accountNo || '');
+                            setEditLoanTotal(String(loan.totalLoanAmount || 0));
+                            setEditLoanPaidAmt(String(loan.totalPaid || 0));
+                            setEditLoanEmi(String(loan.monthlyInstallment || 0));
+                            setEditLoanPaidInst(String(loan.paidInstallments ?? 0));
+                            setEditLoanRemInst(String(loan.remainingInstallments ?? 0));
+                            setEditLoanNextDate(loan.nextInstallmentDate || '');
+                            setEditLoanNote(loan.note || '');
+                          }}
+                          className="h-8 px-2.5 border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3 h-3" /> কিস্তি ও হিসাব সেটআপ
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Installment Tracking Metrics */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg">
+                        <span className="text-slate-600 block">কিস্তি গেছে</span>
+                        <strong className="font-mono text-emerald-800 text-xs">
+                          {loan.paidInstallments ?? 0} টি
+                        </strong>
+                      </div>
+                      <div className="p-2 bg-rose-50 border border-rose-200 rounded-lg">
+                        <span className="text-slate-600 block">কিস্তি বাকি</span>
+                        <strong className="font-mono text-rose-800 text-xs">
+                          {loan.remainingInstallments ?? 0} টি
+                        </strong>
+                      </div>
+                      <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg">
+                        <span className="text-slate-600 block">কিস্তি জমার তারিখ</span>
+                        <strong className="font-mono text-blue-950 text-xs">
+                          {loan.nextInstallmentDate || 'সেট করুন'}
+                        </strong>
+                      </div>
+                      <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg">
+                        <span className="text-slate-600 block">সর্বশেষ জমা</span>
+                        <strong className="font-mono text-slate-800 text-xs">
+                          {loan.lastPaidDate || 'এখনো হয়নি'}
+                        </strong>
+                      </div>
                     </div>
 
                     <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
@@ -2429,62 +2694,196 @@ export const FactoryExpensesTab: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2 text-xs">
+                    <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
                       <input
                         type="number"
                         placeholder={`কিস্তি (৳${loan.monthlyInstallment})`}
-                        value={loanPayAmount}
-                        onChange={(e) => setLoanPayAmount(e.target.value)}
-                        className="w-36 h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                        value={draft.amount}
+                        onChange={(e) => setDraft({ amount: e.target.value })}
+                        className="sm:col-span-3 h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                      />
+                      <input
+                        type="date"
+                        value={draft.date}
+                        onChange={(e) => setDraft({ date: e.target.value })}
+                        title="কিস্তি জমার তারিখ"
+                        className="sm:col-span-3 h-9 px-2 border border-slate-300 rounded-lg font-mono"
                       />
                       <select
-                        value={loanPayMethod}
-                        onChange={(e) => setLoanPayMethod(e.target.value as 'Bank' | 'Cash')}
-                        className="h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-medium"
+                        value={draft.method}
+                        onChange={(e) => setDraft({ method: e.target.value as 'Bank' | 'Cash' })}
+                        className="sm:col-span-2 h-9 px-2 border border-slate-300 rounded-lg bg-white font-medium"
                       >
-                        <option value="Bank">Bank (ব্যাংক)</option>
-                        <option value="Cash">Cash (নগদ ক্যাশ)</option>
+                        <option value="Bank">Bank</option>
+                        <option value="Cash">Cash</option>
                       </select>
                       <input
                         type="text"
                         placeholder="নোট / কিস্তি নং"
-                        value={loanPayNote}
-                        onChange={(e) => setLoanPayNote(e.target.value)}
-                        className="flex-1 min-w-[120px] h-9 px-3 border border-slate-300 rounded-lg"
+                        value={draft.note}
+                        onChange={(e) => setDraft({ note: e.target.value })}
+                        className="sm:col-span-4 h-9 px-3 border border-slate-300 rounded-lg"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           const amt =
-                            Number(toEnDigits(loanPayAmount)) || loan.monthlyInstallment;
+                            Number(toEnDigits(draft.amount)) || loan.monthlyInstallment;
                           if (amt <= 0) return;
                           recordLoanPayment(
                             loan.id,
                             amt,
-                            expDate,
-                            loanPayNote,
-                            loanPayMethod,
+                            draft.date || todayBdDate(),
+                            draft.note,
+                            draft.method,
                             loan.bankName
                           );
-                          setLoanPayAmount('');
-                          setLoanPayNote('');
+                          setDraft({ amount: '', note: '' });
                           showToast(
-                            `${loan.bankName}-এ ${formatBDT(amt)} (${loanPayMethod}) কিস্তি জমা হয়েছে।`
+                            `${loan.bankName}-এ ${formatBDT(amt)} (${draft.method}) কিস্তি জমা হয়েছে।`
                           );
                         }}
-                        className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+                        className="sm:col-span-12 h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
                       >
-                        কিস্তি জমা দিন
+                        কিস্তি জমা দিন ({draft.date || todayBdDate()})
                       </button>
                     </div>
                   </div>
                 );
               })}
 
+              {editingLoan && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    updateBankLoan(editingLoan.id, {
+                      accountNo: editLoanAccountNo.trim() || editingLoan.accountNo,
+                      totalLoanAmount: Math.max(0, Number(toEnDigits(editLoanTotal)) || 0),
+                      totalPaid: Math.max(0, Number(toEnDigits(editLoanPaidAmt)) || 0),
+                      monthlyInstallment: Math.max(0, Number(toEnDigits(editLoanEmi)) || 0),
+                      paidInstallments: Math.max(0, Number(toEnDigits(editLoanPaidInst)) || 0),
+                      remainingInstallments: Math.max(0, Number(toEnDigits(editLoanRemInst)) || 0),
+                      nextInstallmentDate: editLoanNextDate,
+                      note: editLoanNote.trim(),
+                    });
+                    setEditingLoan(null);
+                    showToast(`${editingLoan.bankName}-এর কিস্তি ও হিসাব আপডেট হয়েছে।`);
+                  }}
+                  className="bg-white border border-blue-900 rounded-xl p-4 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <h3 className="font-bold text-slate-900">
+                      {editingLoan.bankName} — লোন, কিস্তি সংখ্যা ও তারিখ সেটআপ
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setEditingLoan(null)}
+                      className="text-slate-500 hover:text-slate-900"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">অ্যাকাউন্ট / লোন নং</span>
+                      <input
+                        value={editLoanAccountNo}
+                        onChange={(e) => setEditLoanAccountNo(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">মোট লোন (৳)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editLoanTotal}
+                        onChange={(e) => setEditLoanTotal(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">এখন পর্যন্ত জমা (৳)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editLoanPaidAmt}
+                        onChange={(e) => setEditLoanPaidAmt(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">মাসিক কিস্তির টাকা (৳)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editLoanEmi}
+                        onChange={(e) => setEditLoanEmi(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">কয়টা কিস্তি গেছে</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editLoanPaidInst}
+                        onChange={(e) => setEditLoanPaidInst(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono font-bold text-emerald-800"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">কয়টা কিস্তি বাকি</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editLoanRemInst}
+                        onChange={(e) => setEditLoanRemInst(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono font-bold text-rose-800"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">কিস্তি জমার তারিখ</span>
+                      <input
+                        type="date"
+                        value={editLoanNextDate}
+                        onChange={(e) => setEditLoanNextDate(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block">নোট</span>
+                      <input
+                        value={editLoanNote}
+                        onChange={(e) => setEditLoanNote(e.target.value)}
+                        className="w-full h-9 px-2.5 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingLoan(null)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-9 px-4 bg-blue-900 text-white font-semibold rounded-lg"
+                    >
+                      লোন সেটআপ সেভ করুন
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {/* Add another bank loan */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs">
                 <h3 className="font-bold text-slate-900">নতুন ব্যাংক লোন যোগ</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
                   <input
                     placeholder="ব্যাংকের নাম"
                     value={newBankName}
@@ -2496,133 +2895,287 @@ export const FactoryExpensesTab: React.FC = () => {
                     placeholder="মোট লোন (৳)"
                     value={newLoanTotal}
                     onChange={(e) => setNewLoanTotal(e.target.value)}
-                    className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const totalAmt = Number(toEnDigits(newLoanTotal));
-                      if (!newBankName.trim() || !Number.isFinite(totalAmt) || totalAmt <= 0)
-                        return;
-                      addBankLoan({
-                        bankName: newBankName.trim(),
-                        accountNo: 'New Loan',
-                        totalLoanAmount: totalAmt,
-                        totalPaid: 0,
-                        monthlyInstallment: Number(toEnDigits(newLoanEmi)) || 10000,
-                        note: '',
-                      });
-                      setNewBankName('');
-                      setNewLoanTotal('');
-                      setNewLoanEmi('');
-                    }}
-                    className="h-9 bg-slate-900 text-white font-semibold rounded-lg"
-                  >
-                    যোগ করুন
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Electricity, Rent & Tea Expense Form */}
-            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <h2 className="text-sm font-bold text-slate-900">
-                বিদ্যুৎ বিল, ঘর ভাড়া ও চা-নাস্তা এন্ট্রি
-              </h2>
-              <form
-                onSubmit={(e) => handleExpenseSubmit(expCat, undefined, e)}
-                className="space-y-2.5 text-xs"
-              >
-                <select
-                  value={expCat}
-                  onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white font-semibold"
-                >
-                  <option value="বিদ্যুৎ বিল">বিদ্যুৎ বিল (Electricity)</option>
-                  <option value="ঘর ভাড়া">ঘর / কারখানা ভাড়া (Rent)</option>
-                  <option value="চা-নাস্তা আপ্যায়ন">দৈনিক চা-নাস্তা ও আপ্যায়ন</option>
-                  <option value="পরিবহন ও লেবার">পরিবহন ও লেবার</option>
-                </select>
-                <input
-                  required
-                  placeholder="বিবরণ (যেমন: নভেম্বর মাসের বিদ্যুৎ বিল)"
-                  value={expTitle}
-                  onChange={(e) => setExpTitle(e.target.value)}
-                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-                />
-                <div className="grid grid-cols-2 gap-2">
                   <input
                     type="number"
-                    required
-                    min={1}
-                    placeholder="টাকা (৳)"
-                    value={expAmountInput}
-                    onChange={(e) => setExpAmountInput(e.target.value)}
-                    className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    placeholder="মাসিক কিস্তি"
+                    value={newLoanEmi}
+                    onChange={(e) => setNewLoanEmi(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                  />
+                  <input
+                    type="number"
+                    placeholder="মোট কিস্তি সংখ্যা"
+                    value={newLoanInstCount}
+                    onChange={(e) => setNewLoanInstCount(e.target.value)}
+                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
                   />
                   <input
                     type="date"
-                    value={expDate}
-                    onChange={(e) => setExpDate(e.target.value)}
-                    className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    title="কিস্তি জমার তারিখ"
+                    value={newLoanNextDate}
+                    onChange={(e) => setNewLoanNextDate(e.target.value)}
+                    className="h-9 px-2 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
-                <select
-                  value={expPayMethod}
-                  onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
-                  className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
-                >
-                  <option value="Cash">Cash (নগদ)</option>
-                  <option value="Bank">Bank (ব্যাংক)</option>
-                </select>
-                {expPayMethod === 'Bank' && (
-                  <select
-                    value={expBankName}
-                    onChange={(e) => setExpBankName(e.target.value)}
-                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
-                  >
-                    {BD_BANKS.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                )}
                 <button
-                  type="submit"
-                  className="w-full h-9 bg-slate-900 text-white font-semibold rounded-lg"
+                  type="button"
+                  onClick={() => {
+                    const totalAmt = Number(toEnDigits(newLoanTotal));
+                    if (!newBankName.trim() || !Number.isFinite(totalAmt) || totalAmt <= 0)
+                      return;
+                    const remInst = Math.max(0, Number(toEnDigits(newLoanInstCount)) || 0);
+                    addBankLoan({
+                      bankName: newBankName.trim(),
+                      accountNo: 'New Loan',
+                      totalLoanAmount: totalAmt,
+                      totalPaid: 0,
+                      monthlyInstallment: Number(toEnDigits(newLoanEmi)) || 10000,
+                      paidInstallments: 0,
+                      remainingInstallments: remInst,
+                      nextInstallmentDate: newLoanNextDate || '',
+                      note: '',
+                    });
+                    setNewBankName('');
+                    setNewLoanTotal('');
+                    setNewLoanEmi('');
+                    setNewLoanInstCount('');
+                    setNewLoanNextDate('');
+                    showToast('নতুন ব্যাংক লোন যুক্ত হয়েছে।');
+                  }}
+                  className="h-9 px-4 bg-slate-900 text-white font-semibold rounded-lg"
                 >
-                  বিল / খরচ সেভ করুন
+                  যোগ করুন
                 </button>
-              </form>
+              </div>
+            </div>
 
-              <div className="pt-3 border-t border-slate-200 space-y-2 max-h-56 overflow-y-auto">
-                {expenses
-                  .filter(
-                    (x) =>
-                      x.category === 'বিদ্যুৎ বিল' ||
-                      x.category === 'ঘর ভাড়া' ||
-                      x.category === 'চা-নাস্তা আপ্যায়ন' ||
-                      x.category === 'পরিবহন ও লেবার' ||
-                      x.category === 'ব্যাংক লোন কিস্তি'
-                  )
-                  .map((ex) => (
-                    <div
-                      key={ex.id}
-                      className="flex justify-between items-center text-xs border-b border-slate-100 pb-1.5"
+            {/* Right Column: License / Yearly TIN / Monthly VAT + Monthly Fixed Bills */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* Dedicated Trade License, Yearly TIN Return & Monthly VAT Card */}
+              <div className="bg-white border border-blue-200 rounded-xl p-5 space-y-3">
+                <h2 className="text-sm font-bold text-blue-950">
+                  লাইসেন্স, ইয়ারলি টিন (TIN) রিটার্ন ও মাসিক ভ্যাট (VAT)
+                </h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {(customSuggestions.license_vat ?? []).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setLicTitle(item)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                        licTitle === item
+                          ? 'bg-blue-900 text-white border-blue-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
                     >
-                      <div>
-                        <span className="font-semibold block">{ex.title}</span>
-                        <span className="text-[11px] text-slate-500">
-                          {ex.date} · {ex.category} · {ex.paymentMethod || 'Cash'}
+                      {item}
+                    </button>
+                  ))}
+                </div>
+                <form onSubmit={handleLicenseVatSubmit} className="space-y-2.5 text-xs">
+                  <input
+                    required
+                    list="license-vat-suggest"
+                    placeholder="ট্রেড লাইসেন্স / ইয়ারলি টিন রিটার্ন / মাসিক ভ্যাট (কাস্টম লিখুন)"
+                    value={licTitle}
+                    onChange={(e) => setLicTitle(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-medium"
+                  />
+                  <datalist id="license-vat-suggest">
+                    {(customSuggestions.license_vat ?? []).map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      placeholder="টাকা (৳)"
+                      value={licAmountInput}
+                      onChange={(e) => setLicAmountInput(e.target.value)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                    <input
+                      type="date"
+                      value={licDate}
+                      onChange={(e) => setLicDate(e.target.value)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={licMethod}
+                      onChange={(e) => setLicMethod(e.target.value as PaymentMethod)}
+                      className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Cash">Cash (নগদ)</option>
+                      <option value="Bank">Bank (ব্যাংক)</option>
+                    </select>
+                    <input
+                      placeholder="নোট / চালান নং"
+                      value={licNote}
+                      onChange={(e) => setLicNote(e.target.value)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  {licMethod === 'Bank' && (
+                    <select
+                      value={licBankName}
+                      onChange={(e) => setLicBankName(e.target.value)}
+                      className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      {BD_BANKS.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="submit"
+                    className="w-full h-9 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+                  >
+                    লাইসেন্স / টিন / ভ্যাট এন্ট্রি সেভ করুন
+                  </button>
+                </form>
+
+                <div className="pt-2 border-t border-slate-100 space-y-1.5 max-h-40 overflow-y-auto">
+                  {expenses
+                    .filter((x) => x.category === 'লাইসেন্স ও বাৎসরিক কর')
+                    .map((ex) => (
+                      <div
+                        key={ex.id}
+                        className="flex justify-between items-center text-xs border-b border-slate-100 pb-1"
+                      >
+                        <div>
+                          <span className="font-semibold block">{ex.title}</span>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {ex.date} · {ex.paymentMethod || 'Cash'}
+                            {ex.note ? ` · ${ex.note}` : ''}
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold tabular-nums whitespace-nowrap">
+                          {formatBDT(ex.amount)}
+                          {renderDeleteButton('expense', ex.id)}
                         </span>
                       </div>
-                      <span className="font-mono font-bold whitespace-nowrap">
-                        {formatBDT(ex.amount)}
-                        {renderDeleteButton('expense', ex.id)}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                </div>
+              </div>
+
+              {/* Electricity, Rent & Tea Expense Form */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-slate-900">
+                  বিদ্যুৎ বিল, ঘর ভাড়া ও চা-নাস্তা এন্ট্রি
+                </h2>
+                <form
+                  onSubmit={(e) =>
+                    handleExpenseSubmit(expCat, undefined, e, 'general_expense', expTitle)
+                  }
+                  className="space-y-2.5 text-xs"
+                >
+                  <select
+                    value={expCat}
+                    onChange={(e) => setExpCat(e.target.value as ExpenseCategory)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="বিদ্যুৎ বিল">বিদ্যুৎ বিল (Electricity)</option>
+                    <option value="ওয়াশা পানি ও গ্যাস বিল">ওয়াশা পানি ও গ্যাস বিল</option>
+                    <option value="ঘর ভাড়া">ঘর / কারখানা ভাড়া (Rent)</option>
+                    <option value="চা-নাস্তা আপ্যায়ন">দৈনিক চা-নাস্তা ও আপ্যায়ন</option>
+                    <option value="পরিবহন ও লেবার">পরিবহন ও লেবার</option>
+                  </select>
+                  <input
+                    required
+                    list="monthly-general-suggest"
+                    placeholder="বিবরণ (যেমন: ডিসেম্বর মাসের বিদ্যুৎ বিল)"
+                    value={expTitle}
+                    onChange={(e) => setExpTitle(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  />
+                  <datalist id="monthly-general-suggest">
+                    {(customSuggestions.general_expense ?? []).map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      placeholder="টাকা (৳)"
+                      value={expAmountInput}
+                      onChange={(e) => setExpAmountInput(e.target.value)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                    <input
+                      type="date"
+                      value={expDate}
+                      onChange={(e) => setExpDate(e.target.value)}
+                      className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <select
+                    value={expPayMethod}
+                    onChange={(e) => setExpPayMethod(e.target.value as PaymentMethod)}
+                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="Cash">Cash (নগদ)</option>
+                    <option value="Bank">Bank (ব্যাংক)</option>
+                  </select>
+                  {expPayMethod === 'Bank' && (
+                    <select
+                      value={expBankName}
+                      onChange={(e) => setExpBankName(e.target.value)}
+                      className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      {BD_BANKS.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="submit"
+                    className="w-full h-9 bg-slate-900 text-white font-semibold rounded-lg"
+                  >
+                    বিল / খরচ সেভ করুন
+                  </button>
+                </form>
+
+                <div className="pt-3 border-t border-slate-200 space-y-2 max-h-56 overflow-y-auto">
+                  {expenses
+                    .filter(
+                      (x) =>
+                        x.category === 'বিদ্যুৎ বিল' ||
+                        x.category === 'ওয়াশা পানি ও গ্যাস বিল' ||
+                        x.category === 'ঘর ভাড়া' ||
+                        x.category === 'চা-নাস্তা আপ্যায়ন' ||
+                        x.category === 'পরিবহন ও লেবার' ||
+                        x.category === 'ব্যাংক লোন কিস্তি'
+                    )
+                    .map((ex) => (
+                      <div
+                        key={ex.id}
+                        className="flex justify-between items-center text-xs border-b border-slate-100 pb-1.5"
+                      >
+                        <div>
+                          <span className="font-semibold block">{ex.title}</span>
+                          <span className="text-[11px] text-slate-500">
+                            {ex.date} · {ex.category} · {ex.paymentMethod || 'Cash'}
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold tabular-nums whitespace-nowrap">
+                          {formatBDT(ex.amount)}
+                          {renderDeleteButton('expense', ex.id)}
+                        </span>
+                      </div>
+                    ))}
+                </div>
               </div>
             </div>
           </div>

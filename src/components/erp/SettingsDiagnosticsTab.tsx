@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Database,
+  Lock,
   RefreshCw,
   Shield,
   Sliders,
@@ -49,6 +50,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
   const {
     settings,
     coupons,
+    authUser,
     authToken,
     supabaseStatus,
     updateSettings,
@@ -57,22 +59,25 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     pushCatalogToSupabase,
     syncAllDataToSupabase,
     pullAllDataFromSupabase,
-    clearSampleDemoData,
-    resetAllData,
+    factoryResetAllData,
   } = useStore();
+
+  const isSuperAdmin = authUser?.role === 'super_admin';
 
   const [subTab, setSubTab] = useState<'team' | 'general' | 'supabase'>('team');
   const [form, setForm] = useState(settings);
   const [savedMsg, setSavedMsg] = useState('');
 
-  // Confirmation Modal & Demo Feedback
-  const [confirmAction, setConfirmAction] = useState<
-    | { kind: 'delete_account'; email: string; name: string }
-    | { kind: 'clear_demo' }
-    | { kind: 'reset_all' }
-    | null
-  >(null);
-  const [demoClearedMsg, setDemoClearedMsg] = useState('');
+  // Confirmation Modal & High-Security Factory Reset
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'delete_account';
+    email: string;
+    name: string;
+  } | null>(null);
+  const [factoryResetModalOpen, setFactoryResetModalOpen] = useState(false);
+  const [resetConfirmInput, setResetConfirmInput] = useState('');
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Coupon form
   const [cpnCode, setCpnCode] = useState('');
@@ -281,10 +286,10 @@ export const SettingsDiagnosticsTab: React.FC = () => {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold text-slate-900">
-          সুপার অ্যাডমিন সেটিংস, ইউজার এক্সেস ও ডাটা ক্লিয়ার
+          সুপার অ্যাডমিন সেটিংস, ইউজার এক্সেস ও ফ্যাক্টরি রিসেট
         </h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          মূল অ্যাডমিন (burhanuddinrony@gmail.com): ইউজার রোল ও পারমিশন, পূর্বের হিসাব, ডেমো ক্লিয়ার এবং Supabase সেটআপ
+          মূল অ্যাডমিন (burhanuddinrony@gmail.com): ইউজার রোল ও পারমিশন, পূর্বের হিসাব, ফ্যাক্টরি রিসেট এবং Supabase সেটআপ
         </p>
       </div>
 
@@ -297,7 +302,7 @@ export const SettingsDiagnosticsTab: React.FC = () => {
           }`}
         >
           <Shield className="w-3.5 h-3.5 text-blue-900" />
-          টিম এক্সেস, পারমিশন ও ডেমো ক্লিয়ার
+          টিম এক্সেস, পারমিশন ও ফ্যাক্টরি রিসেট
         </button>
         <button
           type="button"
@@ -565,48 +570,77 @@ export const SettingsDiagnosticsTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Clear Sample Demo Data Card (Super Admin Exclusive) */}
+          {/* High-Security Super-Admin-Only Factory Reset Card */}
           <div className="lg:col-span-5 space-y-5">
             <div className="bg-white border border-rose-200 rounded-xl p-5 space-y-4 text-xs">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
+                  {isSuperAdmin ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : (
+                    <Lock className="w-5 h-5" />
+                  )}
                 </div>
                 <div>
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-800 mb-1.5">
+                    SUPER ADMIN EXCLUSIVE
+                  </div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    স্যাম্পল ডেমো ডাটা ক্লিয়ার করুন (Fresh Business Start)
+                    ফ্যাক্টরি রিসেট — ১ ডিসেম্বর লাইভ শুরু (Fresh Start)
                   </h2>
                   <p className="text-slate-600 mt-1 leading-relaxed">
-                    রিয়েল কাজ শুরু করার আগে সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ অগ্রিম/ওভারটাইম লগ, ভ্যান ডেলিভারি, প্রোডাকশন ও টেস্ট খরচ মুছে ফেলুন। মূল প্রোডাক্ট, ১৫ জন স্টাফ প্রোফাইল ও সেটিংস অক্ষুণ্ণ থাকবে।
+                    ১ ডিসেম্বর অফিসিয়াল হিসাব শুরু করার আগে সব পুরাতন ও টেস্ট ডাটা স্থায়ীভাবে মুছে সিস্টেমকে একদম শূন্য (0) অবস্থায় আনুন। এটি করলে ব্রাউজার ও Supabase ডাটাবেজ থেকে সব টেস্ট এন্ট্রি চিরতরে মুছে যাবে এবং অটোমেটিক আর ফিরে আসবে না।
                   </p>
                 </div>
               </div>
 
-              {demoClearedMsg && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-semibold">
-                  {demoClearedMsg}
+              {isSuperAdmin ? (
+                <>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5 text-[11px] text-slate-700">
+                    <p className="font-bold text-rose-800">যা স্থায়ীভাবে মুছে শূন্য (০) হবে:</p>
+                    <p>
+                      • সব অর্ডার, বাকি খাতা, কাস্টমার বকেয়া, মেকিং অর্ডার, প্রোডাকশন, লোড/আনলোড, রিটার্ন, খরচ, ভ্যান ডেলিভারি, স্টাফ বেতন/অগ্রিম লগ, রিসাইকেল বিন ও অডিট লগ।
+                    </p>
+                    <p>
+                      • সব প্রোডাক্টের স্টক (0 পিস) ও ওপেনিং ক্যাশ/ব্যাংক/পূর্বের বাকি (৳0)।
+                    </p>
+                    <p className="font-bold text-emerald-800 pt-1">যা অক্ষুণ্ণ ও সংরক্ষিত থাকবে:</p>
+                    <p>
+                      • প্রোডাক্ট ক্যাটালগ, স্টাফ ও ৩ জন ভ্যান ড্রাইভারের প্রোফাইল/লগইন, IDLC ও BRAC লোন অ্যাকাউন্ট এবং অটো-সেভ কাস্টম নাম।
+                    </p>
+                  </div>
+
+                  {resetFeedback && (
+                    <div
+                      className={`p-3 border rounded-lg font-semibold ${
+                        resetFeedback.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      {resetFeedback.text}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isResetting}
+                    onClick={() => {
+                      setResetConfirmInput('');
+                      setFactoryResetModalOpen(true);
+                    }}
+                    className="w-full h-10 px-4 bg-rose-700 hover:bg-rose-800 disabled:opacity-60 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-2"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    ফ্যাক্টরি রিসেট (সব টেস্ট ডাটা স্থায়ীভাবে মুছুন)
+                  </button>
+                </>
+              ) : (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-950 font-medium leading-relaxed">
+                  নিরাপত্তার জন্য ফ্যাক্টরি রিসেট শুধুমাত্র সুপার অ্যাডমিন (
+                  <span className="font-mono font-bold">burhanuddinrony@gmail.com</span>)-এর জন্য সংরক্ষিত। ম্যানেজার বা স্টাফ অ্যাকাউন্ট থেকে এটি চালানো যাবে না।
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => setConfirmAction({ kind: 'clear_demo' })}
-                className="w-full h-10 px-4 bg-rose-700 hover:bg-rose-800 text-white font-semibold rounded-lg inline-flex items-center justify-center gap-2"
-              >
-                <Trash2 className="w-4 h-4" />
-                Clear Sample Demo Data (সব ডেমো এন্ট্রি মুছুন)
-              </button>
-
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-slate-500">আবার শুরু থেকে ডেমো ডাটা ফিরিয়ে আনতে:</span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmAction({ kind: 'reset_all' })}
-                  className="text-slate-700 hover:text-slate-900 underline font-medium"
-                >
-                  রিসেট ডেমো
-                </button>
-              </div>
             </div>
           </div>
         </div>
@@ -1057,41 +1091,95 @@ export const SettingsDiagnosticsTab: React.FC = () => {
 
       <ConfirmModal
         open={Boolean(confirmAction)}
-        title={
-          confirmAction?.kind === 'delete_account'
-            ? 'ইউজার এক্সেস স্থায়ীভাবে মুছবেন?'
-            : confirmAction?.kind === 'clear_demo'
-              ? 'সব স্যাম্পল ডেমো ডাটা ক্লিয়ার করবেন?'
-              : 'ডেমো ডাটা রিসেট করবেন?'
-        }
+        title="ইউজার এক্সেস স্থায়ীভাবে মুছবেন?"
         message={
-          confirmAction?.kind === 'delete_account'
+          confirmAction
             ? `${confirmAction.name} (${confirmAction.email}) এর লগইন এক্সেস তালিকা থেকে স্থায়ীভাবে মুছে যাবে।`
-            : confirmAction?.kind === 'clear_demo'
-              ? 'সব স্যাম্পল অর্ডার, বাকি খাতা, স্টাফ লগ, ভ্যান ডেলিভারি ও টেস্ট খরচ স্থায়ীভাবে মুছে যাবে। প্রোডাক্ট ও স্টাফ প্রোফাইল অক্ষুণ্ণ থাকবে।'
-              : 'বর্তমান সব এন্ট্রি মুছে শুরু থেকে ডেমো ডাটা আবার লোড হবে।'
+            : ''
         }
-        confirmLabel={
-          confirmAction?.kind === 'delete_account'
-            ? 'হ্যাঁ, মুছে ফেলুন'
-            : confirmAction?.kind === 'clear_demo'
-              ? 'হ্যাঁ, সব ডেমো ক্লিয়ার করুন'
-              : 'হ্যাঁ, রিসেট করুন'
-        }
+        confirmLabel="হ্যাঁ, মুছে ফেলুন"
         tone="danger"
         onConfirm={() => {
           if (confirmAction?.kind === 'delete_account') {
             void handleDeleteAccount(confirmAction.email);
-          } else if (confirmAction?.kind === 'clear_demo') {
-            clearSampleDemoData();
-            setDemoClearedMsg('সব স্যাম্পল ডেমো ডাটা সফলভাবে ক্লিয়ার করা হয়েছে!');
-          } else if (confirmAction?.kind === 'reset_all') {
-            resetAllData();
           }
           setConfirmAction(null);
         }}
         onCancel={() => setConfirmAction(null)}
       />
+
+      {factoryResetModalOpen && isSuperAdmin && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/65 backdrop-blur-[1px] p-4">
+          <div className="w-full max-w-md bg-white border border-rose-200 rounded-xl shadow-2xl overflow-hidden">
+            <div className="p-5 flex items-start gap-3.5 border-b border-rose-100 bg-rose-50/50">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                  High-Security Super Admin Action
+                </span>
+                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                  স্থায়ী ফ্যাক্টরি রিসেট নিশ্চিত করুন
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  সব অর্ডার, বাকি খাতা, খরচ, স্টাফ লগ, ভ্যান ডেলিভারি, স্টক এবং Supabase ডাটাবেজের সব পুরাতন লেনদেন স্থায়ীভাবে মুছে যাবে। এটি আর ফিরিয়ে আনা যাবে না।
+                </p>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <label className="block font-semibold text-slate-800">
+                নিশ্চিত করতে নিচের বক্সে <span className="font-mono px-1.5 py-0.5 bg-rose-50 border border-rose-200 rounded text-rose-800">RESET</span> অথবা{' '}
+                <span className="px-1.5 py-0.5 bg-rose-50 border border-rose-200 rounded text-rose-800">ক্লিয়ার</span> লিখুন:
+              </label>
+              <input
+                type="text"
+                autoFocus
+                placeholder="RESET লিখুন..."
+                value={resetConfirmInput}
+                onChange={(e) => setResetConfirmInput(e.target.value)}
+                disabled={isResetting}
+                className="w-full h-10 px-3 border border-slate-300 focus:border-rose-600 focus:outline-none rounded-lg font-mono text-sm"
+              />
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isResetting}
+                onClick={() => {
+                  setFactoryResetModalOpen(false);
+                  setResetConfirmInput('');
+                }}
+                className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold disabled:opacity-50"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isResetting ||
+                  (resetConfirmInput.trim().toUpperCase() !== 'RESET' &&
+                    resetConfirmInput.trim() !== 'ক্লিয়ার')
+                }
+                onClick={async () => {
+                  setIsResetting(true);
+                  const res = await factoryResetAllData();
+                  setIsResetting(false);
+                  setFactoryResetModalOpen(false);
+                  setResetConfirmInput('');
+                  setResetFeedback({ ok: res.ok, text: res.message });
+                }}
+                className="h-9 px-4 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:bg-rose-300 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {isResetting ? 'ডাটা মুছে ফেলা হচ্ছে...' : 'হ্যাঁ, স্থায়ী ফ্যাক্টরি রিসেট করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

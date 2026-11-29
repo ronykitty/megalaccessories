@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_CUSTOM_SUGGESTIONS,
   DEFAULT_SETTINGS,
   INITIAL_AUDIT_LOGS,
   INITIAL_BAKI_TXNS,
@@ -29,6 +30,7 @@ import type {
   BankLoan,
   Coupon,
   Customer,
+  CustomSuggestionBucket,
   DailyCashInEntry,
   DeletedEntityType,
   DeletedRecord,
@@ -96,6 +98,8 @@ export interface PersistedState {
   makingOrders: MakingOrder[];
   dailyCashIns: DailyCashInEntry[];
   deletedItems: DeletedRecord[];
+  customSuggestions: Record<CustomSuggestionBucket, string[]>;
+  factoryResetAt?: string;
   settings: StoreSettings;
 }
 
@@ -156,6 +160,45 @@ function loadAdminSession(): { token: string | null; user: AuthUser | null } {
   return { token: null, user: null };
 }
 
+function normalizeCustomSuggestions(
+  raw?: Partial<Record<CustomSuggestionBucket, string[]>>
+): Record<CustomSuggestionBucket, string[]> {
+  const buckets = Object.keys(DEFAULT_CUSTOM_SUGGESTIONS) as CustomSuggestionBucket[];
+  const out = {} as Record<CustomSuggestionBucket, string[]>;
+  for (const b of buckets) {
+    const merged = [...(raw?.[b] ?? []), ...DEFAULT_CUSTOM_SUGGESTIONS[b]];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of merged) {
+      const trimmed = typeof item === 'string' ? item.trim() : '';
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(trimmed);
+      }
+    }
+    out[b] = list.slice(0, 40);
+  }
+  return out;
+}
+
+function advanceOneMonthYmd(ymd: string): string {
+  const clean = (ymd || todayBdDate()).slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return todayBdDate();
+  const [y, m, d] = parts;
+  let nextM = m + 1;
+  let nextY = y;
+  if (nextM > 12) {
+    nextM = 1;
+    nextY += 1;
+  }
+  const maxDay = getDaysInMonth(`${nextY}-${String(nextM).padStart(2, '0')}`);
+  const safeDay = Math.min(d, maxDay);
+  return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
 function loadInitialState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -178,13 +221,18 @@ function loadInitialState(): PersistedState {
         rawMaterials: parsed.rawMaterials ?? INITIAL_RAW_MATERIALS,
         vanDrivers: parsed.vanDrivers ?? INITIAL_VAN_DRIVERS,
         vanLogs: parsed.vanLogs ?? INITIAL_VAN_LOGS,
-        bankLoans: parsed.bankLoans ?? INITIAL_BANK_LOANS,
+        bankLoans:
+          Array.isArray(parsed.bankLoans) && parsed.bankLoans.length > 0
+            ? parsed.bankLoans
+            : INITIAL_BANK_LOANS,
         loadUnloadLogs: parsed.loadUnloadLogs ?? INITIAL_LOAD_UNLOAD,
         productionLogs: parsed.productionLogs ?? INITIAL_PRODUCTION_LOGS,
         returnDamages: parsed.returnDamages ?? INITIAL_RETURN_DAMAGES,
         makingOrders: parsed.makingOrders ?? INITIAL_MAKING_ORDERS,
         dailyCashIns: parsed.dailyCashIns ?? [],
         deletedItems: parsed.deletedItems ?? [],
+        customSuggestions: normalizeCustomSuggestions(parsed.customSuggestions),
+        factoryResetAt: parsed.factoryResetAt,
         settings: mergedSettings,
       };
     }
@@ -214,6 +262,7 @@ function loadInitialState(): PersistedState {
     makingOrders: INITIAL_MAKING_ORDERS,
     dailyCashIns: [],
     deletedItems: [],
+    customSuggestions: normalizeCustomSuggestions(),
     settings: DEFAULT_SETTINGS,
   };
 }
@@ -292,6 +341,7 @@ interface StoreContextValue extends PersistedState {
 
   // Baki Khata
   addBakiEntry: (input: {
+    customerId?: string;
     customerName: string;
     customerPhone: string;
     customerAddress?: string;
@@ -327,6 +377,7 @@ interface StoreContextValue extends PersistedState {
     patch: Partial<Pick<VanDeliveryLog, 'paidAmount' | 'date' | 'courierLocation' | 'note'>>
   ) => void;
   addBankLoan: (loan: Omit<BankLoan, 'id'>) => void;
+  updateBankLoan: (id: string, patch: Partial<BankLoan>) => void;
   recordLoanPayment: (
     loanId: string,
     amount: number,
@@ -335,6 +386,10 @@ interface StoreContextValue extends PersistedState {
     paymentMethod?: PaymentMethod,
     bankName?: string
   ) => void;
+
+  // Custom Suggestions Auto-Save Memory
+  addCustomSuggestion: (bucket: CustomSuggestionBucket, value: string) => void;
+  removeCustomSuggestion: (bucket: CustomSuggestionBucket, value: string) => void;
 
   // Load/Unload, Production, Return/Damage & Making Orders
   addLoadUnloadEntry: (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
@@ -392,6 +447,7 @@ interface StoreContextValue extends PersistedState {
   customerSignInOrRegister: (phone: string, name?: string, address?: string, pin?: string) => Customer | null;
   updateSettings: (patch: Partial<StoreSettings>) => void;
   importFullBackup: (json: PersistedState) => boolean;
+  factoryResetAllData: () => Promise<{ ok: boolean; message: string }>;
   clearSampleDemoData: () => void;
   resetAllData: () => void;
   supabaseStatus: 'checking' | 'connected' | 'tables_missing' | 'not_configured';
@@ -511,8 +567,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const applyCloudSnapshot = (cfg: Partial<PersistedState>, updatedAt?: string) => {
       if (!Array.isArray(cfg.products) || !Array.isArray(cfg.orders)) return;
       const cloudMs = updatedAt ? Date.parse(String(updatedAt)) : 0;
-      if (cloudMs > 0 && cloudMs <= lastCloudPushMsRef.current + 400) {
+      const localWriteMs = Number(localStorage.getItem(LAST_LOCAL_WRITE_KEY) || '0') || 0;
+      if (cloudMs > 0 && cloudMs <= Math.max(lastCloudPushMsRef.current + 1000, localWriteMs)) {
         return;
+      }
+      // Prevent stale pre-reset cloud snapshots from resurrecting deleted/reset records
+      const localResetAt = latestStateRef.current.factoryResetAt;
+      if (localResetAt) {
+        const localResetMs = Date.parse(localResetAt);
+        const cloudResetMs = cfg.factoryResetAt ? Date.parse(String(cfg.factoryResetAt)) : 0;
+        if (!cloudResetMs || (Number.isFinite(localResetMs) && cloudResetMs < localResetMs)) {
+          return;
+        }
       }
       suppressNextCloudPushRef.current = true;
       try {
@@ -525,6 +591,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setState((prev) => ({
         ...prev,
         ...cfg,
+        customSuggestions: normalizeCustomSuggestions(cfg.customSuggestions ?? prev.customSuggestions),
         settings: normalizeLoadedSettings(cfg.settings, prev.settings),
       }));
     };
@@ -1555,6 +1622,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Baki Khata Actions
   const addBakiEntry = useCallback(
     (input: {
+      customerId?: string;
       customerName: string;
       customerPhone: string;
       customerAddress?: string;
@@ -1575,16 +1643,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cleanPhone = input.customerPhone.replace(/\s+/g, '');
 
       setState((prev) => {
-        const existing = prev.customers.find(
-          (c) => c.phone.replace(/\s+/g, '') === cleanPhone
-        );
+        const existing =
+          (input.customerId ? prev.customers.find((c) => c.id === input.customerId) : undefined) ??
+          (cleanPhone
+            ? prev.customers.find((c) => c.phone.replace(/\s+/g, '') === cleanPhone)
+            : undefined) ??
+          prev.customers.find(
+            (c) => c.name.trim().toLowerCase() === input.customerName.trim().toLowerCase()
+          );
         const custId = existing?.id ?? `cust-${Date.now()}`;
         const nextCustomers = existing
           ? prev.customers.map((c) =>
               c.id === existing.id
                 ? {
                     ...c,
-                    name: input.customerName.trim(),
+                    name: input.customerName.trim() || c.name,
+                    phone: input.customerPhone.trim() || c.phone,
+                    address: input.customerAddress?.trim() || c.address,
+                    totalOrders: c.totalOrders + 1,
                     totalSpent: c.totalSpent + totalAmount,
                     bakiBalance: c.bakiBalance + due,
                     lastOrderAt: nowIso,
@@ -1595,7 +1671,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               {
                 id: custId,
                 name: input.customerName.trim(),
-                phone: input.customerPhone.trim(),
+                phone: input.customerPhone.trim() || '01700000000',
                 address: input.customerAddress?.trim() || '',
                 defaultZone: 'inside_dhaka' as DeliveryZone,
                 totalOrders: 1,
@@ -1610,7 +1686,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           id: `bk-${Date.now()}`,
           customerId: custId,
           customerName: input.customerName.trim(),
-          customerPhone: input.customerPhone.trim(),
+          customerPhone: input.customerPhone.trim() || existing?.phone || '',
           type: 'sale_due',
           description: input.description.trim(),
           qty: input.qty,
@@ -2328,7 +2404,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const item = prev.dailyCashIns.find((d) => d.id === id);
           if (item) {
             label = `কালেকশন: ${item.partyName}`;
-            summary = `${item.type === 'owner_deposit' ? 'মালিক/রনি জমা' : 'হাওলাদ/ক্যাশ-ইন'} · ৳${item.amount}`;
+            summary = `হাওলাদ/নগদ ক্যাশ-ইন · ৳${item.amount}`;
             snapshotData = item as unknown as Record<string, unknown>;
             patch.dailyCashIns = prev.dailyCashIns.filter((d) => d.id !== id);
           }
@@ -2530,6 +2606,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
+  const addCustomSuggestion = useCallback(
+    (bucket: CustomSuggestionBucket, value: string) => {
+      const cleaned = value.trim();
+      if (!cleaned) return;
+      setState((prev) => {
+        const list = prev.customSuggestions?.[bucket] ?? [];
+        const exists = list.some((item) => item.trim().toLowerCase() === cleaned.toLowerCase());
+        if (exists) return prev;
+        return {
+          ...prev,
+          customSuggestions: {
+            ...normalizeCustomSuggestions(prev.customSuggestions),
+            [bucket]: [cleaned, ...list].slice(0, 40),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const removeCustomSuggestion = useCallback(
+    (bucket: CustomSuggestionBucket, value: string) => {
+      setState((prev) => {
+        const list = prev.customSuggestions?.[bucket] ?? [];
+        return {
+          ...prev,
+          customSuggestions: {
+            ...normalizeCustomSuggestions(prev.customSuggestions),
+            [bucket]: list.filter((item) => item.trim().toLowerCase() !== value.trim().toLowerCase()),
+          },
+        };
+      });
+    },
+    []
+  );
+
   const addBankLoan = useCallback(
     (loan: Omit<BankLoan, 'id'>) => {
       setState((prev) => ({
@@ -2538,6 +2650,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }));
     },
     []
+  );
+
+  const updateBankLoan = useCallback(
+    (id: string, patch: Partial<BankLoan>) => {
+      setState((prev) => ({
+        ...prev,
+        bankLoans: prev.bankLoans.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+        auditLogs: appendAudit(prev.auditLogs, 'ব্যাংক লোন তথ্য আপডেট', `${patch.bankName || id}`),
+      }));
+    },
+    [authUser]
   );
 
   const recordLoanPayment = useCallback(
@@ -2553,28 +2676,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setState((prev) => {
         const loan = prev.bankLoans.find((l) => l.id === loanId);
         if (!loan) return prev;
+        const nextPaidCount = (loan.paidInstallments ?? 0) + 1;
+        const nextRemainingCount = Math.max(0, (loan.remainingInstallments ?? 0) - 1);
+        const nextDueDate = advanceOneMonthYmd(loan.nextInstallmentDate || date);
         const exp: Expense = {
           id: `exp-loan-${Date.now()}`,
           category: 'ব্যাংক লোন কিস্তি',
-          title: `${loan.bankName} কিস্তি পরিশোধ`,
+          title: `${loan.bankName} কিস্তি পরিশোধ (#${nextPaidCount})`,
           amount,
           paymentMethod,
           bankName: paymentMethod === 'Bank' ? bankName || loan.bankName : undefined,
           date,
-          note,
+          note: note?.trim() || `${nextPaidCount} নং কিস্তি পরিশোধ`,
           recordedBy: authUser?.name ?? 'Owner',
           createdAt: new Date().toISOString(),
         };
         return {
           ...prev,
           bankLoans: prev.bankLoans.map((l) =>
-            l.id === loanId ? { ...l, totalPaid: l.totalPaid + amount } : l
+            l.id === loanId
+              ? {
+                  ...l,
+                  totalPaid: l.totalPaid + amount,
+                  paidInstallments: nextPaidCount,
+                  remainingInstallments: nextRemainingCount,
+                  lastPaidDate: date,
+                  nextInstallmentDate: nextDueDate,
+                }
+              : l
           ),
           expenses: [exp, ...prev.expenses],
           auditLogs: appendAudit(
             prev.auditLogs,
             'ব্যাংক লোন কিস্তি পরিশোধ',
-            `${loan.bankName}: ৳${amount} (${paymentMethod})`
+            `${loan.bankName}: ৳${amount} (${paymentMethod}) · কিস্তি #${nextPaidCount}`
           ),
         };
       });
@@ -2675,7 +2810,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         dailyCashIns: [created, ...prev.dailyCashIns],
         auditLogs: appendAudit(
           prev.auditLogs,
-          entry.type === 'owner_deposit' ? 'মালিক/রনি ক্যাশ জমা' : 'হাওলাদ / নগদ ক্যাশ ইন',
+          'হাওলাদ / নগদ ক্যাশ ইন',
           `${created.partyName}: ৳${created.amount} (${created.paymentMethod})`
         ),
       }));
@@ -2758,70 +2893,190 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       makingOrders: json.makingOrders ?? prev.makingOrders,
       dailyCashIns: json.dailyCashIns ?? prev.dailyCashIns,
       deletedItems: json.deletedItems ?? prev.deletedItems,
+      customSuggestions: normalizeCustomSuggestions(json.customSuggestions ?? prev.customSuggestions),
       settings: normalizeLoadedSettings(json.settings, DEFAULT_SETTINGS),
     }));
     return true;
   }, []);
 
-  // Super Admin only: Clear sample/demo entries cleanly for live factory operations
-  const clearSampleDemoData = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
+  // Super Admin EXCLUSIVE: Factory Reset — permanently clears all test/previous transactions locally & in Supabase
+  const factoryResetAllData = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (authUser?.role !== 'super_admin') {
+      return {
+        ok: false,
+        message: 'শুধুমাত্র সুপার অ্যাডমিন (Burhan Uddin Rony) ফ্যাক্টরি রিসেট করতে পারবেন।',
+      };
+    }
+    const nowMs = Date.now();
+    const resetIso = new Date(nowMs).toISOString();
+    const current = latestStateRef.current;
+
+    const zeroedProducts = (current.products.length > 0 ? current.products : INITIAL_PRODUCTS).map(
+      (p) => ({
+        ...p,
+        stockQty: 0,
+      })
+    );
+
+    const freshSettings: StoreSettings = {
+      ...current.settings,
+      openingCashBalance: 0,
+      openingBankBalance: 0,
+      openingPreviousBaki: 0,
+      openingPreviousSupplierDue: 0,
+    };
+
+    const freshState: PersistedState = {
+      products: zeroedProducts,
       orders: [],
+      suppliers: [],
       movements: [],
       expenses: [],
       customers: [],
-      bakiTransactions: [],
+      coupons: current.coupons.length > 0 ? current.coupons : INITIAL_COUPONS,
+      reviews: [],
+      auditLogs: [
+        {
+          id: `aud-freset-${nowMs}`,
+          actorRole: 'super_admin',
+          actorName: authUser?.name ?? 'Burhan Uddin Rony',
+          action: 'সুপার অ্যাডমিন ফ্যাক্টরি রিসেট',
+          detail: 'লাইভ হিসাব শুরু করার জন্য সকল পূর্ববর্তী লেনদেন ও টেস্ট ডাটা স্থায়ীভাবে পরিষ্কার করা হয়েছে',
+          createdAt: resetIso,
+        },
+      ],
+      staffMembers: current.staffMembers.length > 0 ? current.staffMembers : INITIAL_STAFF,
       staffLedger: [],
+      bakiTransactions: [],
       rawMaterials: [],
+      vanDrivers: current.vanDrivers.length > 0 ? current.vanDrivers : INITIAL_VAN_DRIVERS,
       vanLogs: [],
+      bankLoans: INITIAL_BANK_LOANS,
       loadUnloadLogs: [],
       productionLogs: [],
       returnDamages: [],
       makingOrders: [],
       dailyCashIns: [],
       deletedItems: [],
-      reviews: [],
-      auditLogs: [
+      customSuggestions: normalizeCustomSuggestions(current.customSuggestions),
+      factoryResetAt: resetIso,
+      settings: freshSettings,
+    };
+
+    // Update refs & storage synchronously so no stale debounce/realtime snapshot can revive deleted data
+    lastCloudPushMsRef.current = nowMs;
+    suppressNextCloudPushRef.current = true;
+    suppressNextLocalPersistRef.current = true;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(freshState));
+      localStorage.setItem(LAST_LOCAL_WRITE_KEY, String(nowMs));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(SYNC_CHANNEL_NAME);
+        bc.postMessage(freshState);
+        bc.close();
+      }
+    } catch {
+      // ignore storage errors
+    }
+    setState(freshState);
+
+    const client = getSupabaseClient(current.settings.supabaseUrl, current.settings.supabaseAnonKey);
+    if (!client) {
+      return {
+        ok: true,
+        message: 'লোকাল স্টোরেজের সকল ডাটা স্থায়ীভাবে ক্লিয়ার হয়েছে (ক্লাউড সংযোগ কনফিগার করা নেই)।',
+      };
+    }
+
+    try {
+      const tablesToWipe = [
+        'order_items',
+        'orders',
+        'baki_transactions',
+        'customers',
+        'staff_ledger',
+        'raw_materials',
+        'van_delivery_logs',
+        'suppliers',
+        'stock_movements',
+        'expenses',
+        'reviews',
+        'audit_logs',
+        'load_unload_logs',
+        'production_logs',
+        'return_damages',
+        'making_orders',
+        'deleted_records',
+        'bank_loans',
+      ];
+      for (const tbl of tablesToWipe) {
+        await client.from(tbl).delete().neq('id', '');
+      }
+
+      if (zeroedProducts.length > 0) {
+        await client.from('products').upsert(
+          zeroedProducts.map((p) => ({
+            sku: p.sku,
+            name: p.name,
+            name_bn: p.nameBn,
+            category: p.category,
+            sub_category: p.subCategory,
+            brand: p.brand,
+            grade: p.grade,
+            capacity_size: p.capacitySize,
+            colors: p.colors,
+            unit_type: p.unitType,
+            pack_conversion_qty: p.packConversionQty,
+            retail_price: p.retailPrice,
+            wholesale_price: p.wholesalePrice,
+            min_wholesale_qty: p.minWholesaleQty,
+            purchase_cost: p.purchaseCost,
+            stock_qty: 0,
+            stock_alert_threshold: p.stockAlertThreshold,
+            image_url: p.imageUrl,
+            description: p.description,
+            featured: Boolean(p.featured),
+            active: p.active,
+          })),
+          { onConflict: 'sku' }
+        );
+      }
+
+      const { supabaseUrl: _u, supabaseAnonKey: _k, ...safeSettings } = freshSettings;
+      const cloudSnapshot = { ...freshState, settings: safeSettings };
+      const { error: snapErr } = await client.from('app_settings').upsert(
         {
-          id: `aud-clr-${Date.now()}`,
-          actorRole: 'super_admin',
-          actorName: authUser?.name ?? 'Burhan Uddin Rony',
-          action: 'স্যাম্পল ডেমো ডাটা ক্লিয়ার',
-          detail: 'লাইভ বিজনেস শুরু করার জন্য সব ডেমো লেনদেন পরিষ্কার করা হয়েছে',
-          createdAt: new Date().toISOString(),
+          id: 'erp_cloud_snapshot_v1',
+          config: cloudSnapshot,
+          updated_at: resetIso,
         },
-      ],
-    }));
+        { onConflict: 'id' }
+      );
+      if (snapErr) {
+        return {
+          ok: true,
+          message: `লোকাল ডাটা ক্লিয়ার হয়েছে, তবে ক্লাউড সিঙ্ক সতর্কতা: ${snapErr.message}`,
+        };
+      }
+      return {
+        ok: true,
+        message: 'ফ্যাক্টরি রিসেট সম্পন্ন! লোকাল ও Supabase ক্লাউডের সকল পুরোনো ও টেস্ট ডাটা স্থায়ীভাবে মুছে গেছে।',
+      };
+    } catch (err) {
+      return {
+        ok: true,
+        message: `লোকাল ডাটা ক্লিয়ার হয়েছে (ক্লাউড সতর্কতা: ${err instanceof Error ? err.message : 'sync error'})।`,
+      };
+    }
   }, [authUser]);
 
+  const clearSampleDemoData = useCallback(() => {
+    void factoryResetAllData();
+  }, [factoryResetAllData]);
+
   const resetAllData = useCallback(() => {
-    setState({
-      products: INITIAL_PRODUCTS,
-      orders: INITIAL_ORDERS,
-      suppliers: INITIAL_SUPPLIERS,
-      movements: INITIAL_MOVEMENTS,
-      expenses: INITIAL_EXPENSES,
-      customers: INITIAL_CUSTOMERS,
-      coupons: INITIAL_COUPONS,
-      reviews: INITIAL_REVIEWS,
-      auditLogs: INITIAL_AUDIT_LOGS,
-      staffMembers: INITIAL_STAFF,
-      staffLedger: INITIAL_STAFF_LEDGER,
-      bakiTransactions: INITIAL_BAKI_TXNS,
-      rawMaterials: INITIAL_RAW_MATERIALS,
-      vanDrivers: INITIAL_VAN_DRIVERS,
-      vanLogs: INITIAL_VAN_LOGS,
-      bankLoans: INITIAL_BANK_LOANS,
-      loadUnloadLogs: INITIAL_LOAD_UNLOAD,
-      productionLogs: INITIAL_PRODUCTION_LOGS,
-      returnDamages: INITIAL_RETURN_DAMAGES,
-      makingOrders: INITIAL_MAKING_ORDERS,
-      dailyCashIns: [],
-      deletedItems: [],
-      settings: DEFAULT_SETTINGS,
-    });
-  }, []);
+    void factoryResetAllData();
+  }, [factoryResetAllData]);
 
   const pushCatalogToSupabase = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     const client = getSupabaseClient(state.settings.supabaseUrl, state.settings.supabaseAnonKey);
@@ -2956,7 +3211,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordVanDelivery,
         updateVanDeliveryLog,
         addBankLoan,
+        updateBankLoan,
         recordLoanPayment,
+        addCustomSuggestion,
+        removeCustomSuggestion,
         addLoadUnloadEntry,
         addProductionEntry,
         addReturnDamageEntry,
@@ -2975,6 +3233,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         customerSignInOrRegister,
         updateSettings,
         importFullBackup,
+        factoryResetAllData,
         clearSampleDemoData,
         resetAllData,
         supabaseStatus,

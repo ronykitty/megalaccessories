@@ -349,7 +349,7 @@ export interface MakingOrder {
   createdAt: string;
 }
 
-// Bank Loan Tracker
+// Bank Loan Tracker (IDLC / BRAC installments & dates)
 export interface BankLoan {
   id: string;
   bankName: string;
@@ -357,8 +357,21 @@ export interface BankLoan {
   totalLoanAmount: number;
   totalPaid: number;
   monthlyInstallment: number;
+  paidInstallments?: number;
+  remainingInstallments?: number;
+  nextInstallmentDate?: string;
+  lastPaidDate?: string;
   note: string;
 }
+
+export type CustomSuggestionBucket =
+  | 'workshop'
+  | 'cnc'
+  | 'shaper'
+  | 'dice_machine'
+  | 'raw_material'
+  | 'license_vat'
+  | 'general_expense';
 
 export interface Supplier {
   id: string;
