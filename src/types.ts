@@ -179,9 +179,11 @@ export interface BakiTransaction {
   createdAt: string;
 }
 
-// Raw Material & Powder Purchase
+// Raw Material & Powder Purchase / Deposit
 export interface RawMaterialPurchase {
   id: string;
+  entryType?: 'purchase' | 'payment';
+  supplierId?: string;
   materialName: string;
   supplierName: string;
   qtyKg: number;
@@ -241,6 +243,7 @@ export interface VanDeliveryLog {
 // Load / Unload Labor (e.g. 5 BDT per Bosta/Unit, split evenly among participating staff)
 export interface LoadUnloadEntry {
   id: string;
+  profileId?: string;
   mode: 'load' | 'unload';
   partyName: string;
   materialType: string;
@@ -286,6 +289,7 @@ export interface ProductionEntry {
 // Daily Khata Cash-In / Owner Deposit / Haolat In
 export interface DailyCashInEntry {
   id: string;
+  profileId?: string;
   type: 'owner_deposit' | 'haolat_in' | 'other_in';
   partyName: string;
   amount: number;
@@ -373,12 +377,42 @@ export type CustomSuggestionBucket =
   | 'license_vat'
   | 'general_expense';
 
+export type KhataProfileGroup =
+  | 'workshop'
+  | 'cnc'
+  | 'shaper'
+  | 'dice_machine'
+  | 'haolat'
+  | 'load_unload'
+  | 'license_vat'
+  | 'utility_bill'
+  | 'general_party';
+
+export interface KhataProfile {
+  id: string;
+  group: KhataProfileGroup;
+  name: string;
+  phone?: string;
+  address?: string;
+  specialty?: string;
+  defaultAmount?: number;
+  openingBalance?: number;
+  photoUrl?: string;
+  active: boolean;
+  note?: string;
+  createdAt: string;
+}
+
 export interface Supplier {
   id: string;
   name: string;
   contactPerson: string;
   phone: string;
   address: string;
+  materialSpecialty?: string;
+  photoUrl?: string;
+  openingDue?: number;
+  active?: boolean;
   totalBilled: number;
   totalPaid: number;
   balanceDue: number;
@@ -422,6 +456,8 @@ export type ExpenseCategory =
 
 export interface Expense {
   id: string;
+  profileId?: string;
+  profileName?: string;
   category: ExpenseCategory;
   subType?: string;
   title: string;

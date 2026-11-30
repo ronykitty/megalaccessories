@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Cog,
   Plus,
+  Printer,
   RotateCcw,
   Trash2,
   Wallet,
@@ -13,6 +14,7 @@ import { BD_BANKS, DIE_TYPES, MACHINE_LIST } from '../../data/seedData';
 import type { MakingOrder, PaymentMethod, ProductionShift } from '../../types';
 import { formatBDT, normalizeBdPhone, toEnDigits, todayBdDate } from '../../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+import { PartyStatementModal, type PartyStatementTarget } from './PartyStatementModal';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Bank', 'bKash', 'Nagad', 'Rocket'];
 
@@ -47,6 +49,7 @@ export const ProductionMakingTab: React.FC = () => {
     title: string;
     detail: string;
   } | null>(null);
+  const [statementTarget, setStatementTarget] = useState<PartyStatementTarget | null>(null);
 
   // 1. Daily Production State
   const [prodDate, setProdDate] = useState(() => todayBdDate());
@@ -873,7 +876,20 @@ export const ProductionMakingTab: React.FC = () => {
                     </p>
                     <p className="text-slate-800 font-medium mt-1">{mo.productDescription}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStatementTarget({
+                          kind: 'making_party',
+                          companyName: mo.companyName,
+                          phone: mo.phone,
+                        })
+                      }
+                      className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1"
+                    >
+                      <Printer className="w-3 h-3" /> স্টেটমেন্ট PDF
+                    </button>
                     <select
                       value={mo.status}
                       onChange={(e) =>
@@ -1290,6 +1306,11 @@ export const ProductionMakingTab: React.FC = () => {
           setConfirmDelete(null);
         }}
         onCancel={() => setConfirmDelete(null)}
+      />
+
+      <PartyStatementModal
+        target={statementTarget}
+        onClose={() => setStatementTarget(null)}
       />
     </div>
   );

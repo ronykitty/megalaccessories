@@ -12,6 +12,7 @@ import {
   toEnDigits,
   todayBdDate,
 } from '../../utils/format';
+import { PartyStatementModal, type PartyStatementTarget } from './PartyStatementModal';
 
 interface AccountingCrmTabProps {
   role: UserRole;
@@ -89,6 +90,7 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
   const [supPhone, setSupPhone] = useState('');
   const [supAddr, setSupAddr] = useState('');
   const [backupNotice, setBackupNotice] = useState('');
+  const [statementTarget, setStatementTarget] = useState<PartyStatementTarget | null>(null);
 
   useEffect(() => {
     if (suppliers.length > 0 && !suppliers.some((s) => s.id === paySupId)) {
@@ -359,18 +361,26 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
     vanLogs,
   ]);
 
+  const [supPayToast, setSupPayToast] = useState('');
+
   const handleSupplierPay = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = Number(toEnDigits(paySupAmount));
     if (!paySupId || !Number.isFinite(amt) || amt <= 0) return;
+    const targetSup = suppliers.find((s) => s.id === paySupId);
     recordSupplierPayment(
       paySupId,
       amt,
-      'সাপ্লায়ার বকেয়া পরিশোধ',
+      'সাপ্লায়ার বকেয়া / তাগাদা পরিশোধ',
       paySupMethod,
-      paySupMethod === 'Bank' ? paySupBank : undefined
+      paySupMethod === 'Bank' ? paySupBank : undefined,
+      refDate
     );
     setPaySupAmount('');
+    setSupPayToast(
+      `${targetSup?.name ?? 'সাপ্লায়ার'}-কে ${formatBDT(amt)} জমা সাপ্লায়ার ও কাঁচামাল খাতায় সমন্বয় হয়েছে।`
+    );
+    setTimeout(() => setSupPayToast(''), 3200);
   };
 
   const handleAddSupplier = (e: React.FormEvent) => {
@@ -778,6 +788,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
               সাপ্লায়ার বকেয়া পরিশোধ
             </h2>
             <form onSubmit={handleSupplierPay} className="space-y-3 text-xs">
+              {supPayToast && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 font-medium">
+                  {supPayToast}
+                </div>
+              )}
               <select
                 value={paySupId}
                 onChange={(e) => setPaySupId(e.target.value)}
@@ -789,6 +804,20 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   </option>
                 ))}
               </select>
+              {(() => {
+                const selSup = suppliers.find((s) => s.id === paySupId);
+                const amt = Number(toEnDigits(paySupAmount)) || 0;
+                if (!selSup) return null;
+                return (
+                  <div className="p-2 bg-slate-50 border border-slate-200 rounded-lg flex justify-between font-mono text-[11px]">
+                    <span>বাকি: {formatBDT(selSup.balanceDue)}</span>
+                    <span className="text-emerald-700 font-bold">
+                      জমার পর বাকি:{' '}
+                      {formatBDT(Math.max(0, selSup.totalBilled - (selSup.totalPaid + amt)))}
+                    </span>
+                  </div>
+                );
+              })()}
               <input
                 type="number"
                 min={1}
@@ -880,7 +909,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   <th className="py-3 px-4">সাপ্লায়ার</th>
                   <th className="py-3 px-3 text-right">মোট বিল</th>
                   <th className="py-3 px-3 text-right">পরিশোধ</th>
-                  <th className="py-3 px-4 text-right">বাকি পাওনা</th>
+                  <th className="py-3 px-3 text-right">বাকি পাওনা</th>
+                  <th className="py-3 px-4 text-right">স্টেটমেন্ট</th>
                 </tr>
               </thead>
               <tbody>
@@ -899,11 +929,22 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                       {formatBDT(s.totalPaid)}
                     </td>
                     <td
-                      className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${
+                      className={`py-3 px-3 text-right font-mono font-bold tabular-nums ${
                         s.balanceDue > 0 ? 'text-rose-700' : 'text-slate-500'
                       }`}
                     >
                       {formatBDT(s.balanceDue)}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStatementTarget({ kind: 'supplier', supplierId: s.id })
+                        }
+                        className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1"
+                      >
+                        <Printer className="w-3 h-3" /> PDF
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -931,7 +972,8 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                   <th className="py-3 px-3">ঠিকানা</th>
                   <th className="py-3 px-3 text-right">অর্ডার</th>
                   <th className="py-3 px-3 text-right">মোট ক্রয়</th>
-                  <th className="py-3 px-4 text-right">বর্তমান বাকি</th>
+                  <th className="py-3 px-3 text-right">বর্তমান বাকি</th>
+                  <th className="py-3 px-4 text-right">স্টেটমেন্ট</th>
                 </tr>
               </thead>
               <tbody>
@@ -949,11 +991,22 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
                         {formatBDT(c.totalSpent)}
                       </td>
                       <td
-                        className={`py-3 px-4 text-right font-mono font-bold tabular-nums ${
+                        className={`py-3 px-3 text-right font-mono font-bold tabular-nums ${
                           c.bakiBalance > 0 ? 'text-rose-700' : 'text-slate-500'
                         }`}
                       >
                         {formatBDT(c.bakiBalance)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatementTarget({ kind: 'customer', customerId: c.id })
+                          }
+                          className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white text-[11px] font-semibold rounded-lg inline-flex items-center gap-1"
+                        >
+                          <Printer className="w-3 h-3" /> PDF
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -1157,6 +1210,11 @@ export const AccountingCrmTab: React.FC<AccountingCrmTabProps> = ({
           )}
         </div>
       )}
+
+      <PartyStatementModal
+        target={statementTarget}
+        onClose={() => setStatementTarget(null)}
+      />
     </div>
   );
 };

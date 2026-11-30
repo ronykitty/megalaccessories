@@ -36,6 +36,8 @@ import type {
   DeletedRecord,
   DeliveryZone,
   Expense,
+  KhataProfile,
+  KhataProfileGroup,
   LoadUnloadEntry,
   MakingOrder,
   MakingOrderPayment,
@@ -99,6 +101,7 @@ export interface PersistedState {
   dailyCashIns: DailyCashInEntry[];
   deletedItems: DeletedRecord[];
   customSuggestions: Record<CustomSuggestionBucket, string[]>;
+  khataProfiles: KhataProfile[];
   factoryResetAt?: string;
   settings: StoreSettings;
 }
@@ -199,16 +202,76 @@ function advanceOneMonthYmd(ymd: string): string {
   return `${nextY}-${String(nextM).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 }
 
+function reconcileSuppliersWithRawMaterials(
+  existingSuppliers: Supplier[],
+  rawMaterials: RawMaterialPurchase[]
+): Supplier[] {
+  const list: Supplier[] = [...existingSuppliers];
+  const byId = new Map<string, Supplier>();
+  const byName = new Map<string, Supplier>();
+  for (const s of list) {
+    byId.set(s.id, s);
+    byName.set(s.name.trim().toLowerCase(), s);
+  }
+
+  const missingByName = new Map<
+    string,
+    { displayName: string; specialty: string; billed: number; paid: number }
+  >();
+
+  for (const rm of rawMaterials) {
+    const cleanName = (rm.supplierName || '').trim();
+    if (!cleanName) continue;
+    const key = cleanName.toLowerCase();
+    if ((rm.supplierId && byId.has(rm.supplierId)) || byName.has(key)) {
+      continue;
+    }
+    const prev = missingByName.get(key) ?? {
+      displayName: cleanName,
+      specialty: rm.materialName || 'কাঁচামাল / পাউডার',
+      billed: 0,
+      paid: 0,
+    };
+    const isPayment = rm.entryType === 'payment';
+    prev.billed += isPayment ? 0 : Math.max(0, rm.totalCost || 0);
+    prev.paid += Math.max(0, rm.paidAmount || 0);
+    missingByName.set(key, prev);
+  }
+
+  let idx = 0;
+  for (const [, info] of missingByName.entries()) {
+    idx += 1;
+    list.push({
+      id: `sup-auto-${idx}-${info.displayName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'rm'}`,
+      name: info.displayName,
+      contactPerson: '',
+      phone: '',
+      address: '',
+      materialSpecialty: info.specialty,
+      active: true,
+      totalBilled: info.billed,
+      totalPaid: info.paid,
+      balanceDue: Math.max(0, info.billed - info.paid),
+    });
+  }
+  return list;
+}
+
 function loadInitialState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PersistedState>;
       const mergedSettings = normalizeLoadedSettings(parsed.settings, DEFAULT_SETTINGS);
+      const loadedRaw = parsed.rawMaterials ?? INITIAL_RAW_MATERIALS;
+      const loadedSuppliers = reconcileSuppliersWithRawMaterials(
+        parsed.suppliers ?? INITIAL_SUPPLIERS,
+        loadedRaw
+      );
       return {
         products: parsed.products ?? INITIAL_PRODUCTS,
         orders: parsed.orders ?? INITIAL_ORDERS,
-        suppliers: parsed.suppliers ?? INITIAL_SUPPLIERS,
+        suppliers: loadedSuppliers,
         movements: parsed.movements ?? INITIAL_MOVEMENTS,
         expenses: parsed.expenses ?? INITIAL_EXPENSES,
         customers: parsed.customers ?? INITIAL_CUSTOMERS,
@@ -218,7 +281,7 @@ function loadInitialState(): PersistedState {
         staffMembers: parsed.staffMembers ?? INITIAL_STAFF,
         staffLedger: parsed.staffLedger ?? INITIAL_STAFF_LEDGER,
         bakiTransactions: parsed.bakiTransactions ?? INITIAL_BAKI_TXNS,
-        rawMaterials: parsed.rawMaterials ?? INITIAL_RAW_MATERIALS,
+        rawMaterials: loadedRaw,
         vanDrivers: parsed.vanDrivers ?? INITIAL_VAN_DRIVERS,
         vanLogs: parsed.vanLogs ?? INITIAL_VAN_LOGS,
         bankLoans:
@@ -232,6 +295,7 @@ function loadInitialState(): PersistedState {
         dailyCashIns: parsed.dailyCashIns ?? [],
         deletedItems: parsed.deletedItems ?? [],
         customSuggestions: normalizeCustomSuggestions(parsed.customSuggestions),
+        khataProfiles: Array.isArray(parsed.khataProfiles) ? parsed.khataProfiles : [],
         factoryResetAt: parsed.factoryResetAt,
         settings: mergedSettings,
       };
@@ -263,6 +327,7 @@ function loadInitialState(): PersistedState {
     dailyCashIns: [],
     deletedItems: [],
     customSuggestions: normalizeCustomSuggestions(),
+    khataProfiles: [],
     settings: DEFAULT_SETTINGS,
   };
 }
@@ -387,9 +452,14 @@ interface StoreContextValue extends PersistedState {
     bankName?: string
   ) => void;
 
-  // Custom Suggestions Auto-Save Memory
+  // Custom Suggestions Auto-Save Memory & Individual Khata Profiles
   addCustomSuggestion: (bucket: CustomSuggestionBucket, value: string) => void;
   removeCustomSuggestion: (bucket: CustomSuggestionBucket, value: string) => void;
+  addKhataProfile: (
+    profile: Omit<KhataProfile, 'id' | 'createdAt'>
+  ) => KhataProfile;
+  updateKhataProfile: (id: string, patch: Partial<KhataProfile>) => void;
+  deleteKhataProfile: (id: string) => void;
 
   // Load/Unload, Production, Return/Damage & Making Orders
   addLoadUnloadEntry: (input: Omit<LoadUnloadEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
@@ -431,13 +501,16 @@ interface StoreContextValue extends PersistedState {
   archiveAndDeleteRecord: (entityType: DeletedEntityType, id: string) => boolean;
   restoreDeletedRecord: (deletedId: string) => boolean;
 
-  addSupplier: (supplier: Omit<Supplier, 'id'>) => void;
+  addSupplier: (supplier: Omit<Supplier, 'id'>) => Supplier;
+  updateSupplier: (id: string, patch: Partial<Supplier>) => void;
   recordSupplierPayment: (
     supplierId: string,
     amount: number,
     note?: string,
     paymentMethod?: PaymentMethod,
-    bankName?: string
+    bankName?: string,
+    date?: string,
+    materialNote?: string
   ) => void;
   addExpense: (expense: Omit<Expense, 'id' | 'recordedBy'>) => void;
   addDailyCashIn: (entry: Omit<DailyCashInEntry, 'id' | 'recordedBy' | 'createdAt'>) => void;
@@ -588,12 +661,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch {
         // ignore
       }
-      setState((prev) => ({
-        ...prev,
-        ...cfg,
-        customSuggestions: normalizeCustomSuggestions(cfg.customSuggestions ?? prev.customSuggestions),
-        settings: normalizeLoadedSettings(cfg.settings, prev.settings),
-      }));
+      setState((prev) => {
+        const nextRaw = cfg.rawMaterials ?? prev.rawMaterials;
+        const nextSuppliers = reconcileSuppliersWithRawMaterials(
+          cfg.suppliers ?? prev.suppliers,
+          nextRaw
+        );
+        return {
+          ...prev,
+          ...cfg,
+          rawMaterials: nextRaw,
+          suppliers: nextSuppliers,
+          khataProfiles: Array.isArray(cfg.khataProfiles) ? cfg.khataProfiles : prev.khataProfiles,
+          customSuggestions: normalizeCustomSuggestions(cfg.customSuggestions ?? prev.customSuggestions),
+          settings: normalizeLoadedSettings(cfg.settings, prev.settings),
+        };
+      });
     };
 
     (async () => {
@@ -1773,24 +1856,78 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
-  // Raw Material, Van Drivers & Bank Loans
+  // Raw Material, Supplier Ledger Sync, Van Drivers & Bank Loans
   const addRawMaterialPurchase = useCallback(
     (input: Omit<RawMaterialPurchase, 'id' | 'recordedBy' | 'createdAt'>) => {
-      const entry: RawMaterialPurchase = {
-        ...input,
-        id: `rm-${Date.now()}`,
-        recordedBy: authUser?.name ?? 'Manager',
-        createdAt: new Date().toISOString(),
-      };
-      setState((prev) => ({
-        ...prev,
-        rawMaterials: [entry, ...prev.rawMaterials],
-        auditLogs: appendAudit(
-          prev.auditLogs,
-          'কাঁচামাল/পাউডার ক্রয়',
-          `${entry.materialName} (${entry.qtyKg} কেজি) = ৳${entry.totalCost}, জমা ৳${entry.paidAmount}`
-        ),
-      }));
+      const nowIso = new Date().toISOString();
+      const actor = authUser?.name ?? 'Manager';
+      const isPayment = input.entryType === 'payment';
+      const cleanSupName = (input.supplierName || '').trim() || 'স্থানীয় সাপ্লায়ার';
+
+      setState((prev) => {
+        const existingSup =
+          (input.supplierId ? prev.suppliers.find((s) => s.id === input.supplierId) : undefined) ??
+          prev.suppliers.find((s) => s.name.trim().toLowerCase() === cleanSupName.toLowerCase());
+
+        const supId = existingSup?.id ?? `sup-${Date.now()}`;
+        const billedDelta = isPayment ? 0 : Math.max(0, input.totalCost);
+        const paidDelta = Math.max(0, input.paidAmount);
+
+        const nextSuppliers: Supplier[] = existingSup
+          ? prev.suppliers.map((s) => {
+              if (s.id !== existingSup.id) return s;
+              const nextBilled = s.totalBilled + billedDelta;
+              const nextPaid = s.totalPaid + paidDelta;
+              return {
+                ...s,
+                materialSpecialty: s.materialSpecialty || input.materialName,
+                totalBilled: nextBilled,
+                totalPaid: nextPaid,
+                balanceDue: Math.max(0, nextBilled - nextPaid),
+              };
+            })
+          : [
+              {
+                id: supId,
+                name: cleanSupName,
+                contactPerson: '',
+                phone: '',
+                address: '',
+                materialSpecialty: input.materialName,
+                active: true,
+                totalBilled: billedDelta,
+                totalPaid: paidDelta,
+                balanceDue: Math.max(0, billedDelta - paidDelta),
+              },
+              ...prev.suppliers,
+            ];
+
+        const entry: RawMaterialPurchase = {
+          ...input,
+          entryType: isPayment ? 'payment' : 'purchase',
+          supplierId: supId,
+          supplierName: existingSup?.name ?? cleanSupName,
+          totalCost: billedDelta,
+          paidAmount: paidDelta,
+          dueAmount: isPayment ? 0 : Math.max(0, billedDelta - paidDelta),
+          id: `${isPayment ? 'rm-pay' : 'rm'}-${Date.now()}`,
+          recordedBy: actor,
+          createdAt: nowIso,
+        };
+
+        return {
+          ...prev,
+          suppliers: nextSuppliers,
+          rawMaterials: [entry, ...prev.rawMaterials],
+          auditLogs: appendAudit(
+            prev.auditLogs,
+            isPayment ? 'সাপ্লায়ার / কাঁচামাল জমা' : 'কাঁচামাল/পাউডার ক্রয়',
+            isPayment
+              ? `${entry.supplierName} — জমা ৳${entry.paidAmount}`
+              : `${entry.materialName} (${entry.qtyKg} কেজি, ${entry.supplierName}) = ৳${entry.totalCost}, জমা ৳${entry.paidAmount}`
+          ),
+        };
+      });
     },
     [authUser]
   );
@@ -2329,10 +2466,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else if (entityType === 'raw_material') {
           const item = prev.rawMaterials.find((r) => r.id === id);
           if (item) {
-            label = `কাঁচামাল: ${item.materialName}`;
-            summary = `${item.supplierName} · ৳${item.totalCost}`;
+            label =
+              item.entryType === 'payment'
+                ? `সাপ্লায়ার জমা: ${item.supplierName}`
+                : `কাঁচামাল: ${item.materialName}`;
+            summary =
+              item.entryType === 'payment'
+                ? `${item.supplierName} · জমা ৳${item.paidAmount}`
+                : `${item.supplierName} · মোট ৳${item.totalCost} · জমা ৳${item.paidAmount}`;
             snapshotData = item as unknown as Record<string, unknown>;
             patch.rawMaterials = prev.rawMaterials.filter((r) => r.id !== id);
+            const itemBilled = item.entryType === 'payment' ? 0 : Math.max(0, item.totalCost);
+            const itemPaid = Math.max(0, item.paidAmount);
+            const cleanSup = (item.supplierName || '').trim().toLowerCase();
+            patch.suppliers = prev.suppliers.map((s) => {
+              if (s.id !== item.supplierId && s.name.trim().toLowerCase() !== cleanSup) return s;
+              const nextBilled = Math.max(0, s.totalBilled - itemBilled);
+              const nextPaid = Math.max(0, s.totalPaid - itemPaid);
+              return {
+                ...s,
+                totalBilled: nextBilled,
+                totalPaid: nextPaid,
+                balanceDue: Math.max(0, nextBilled - nextPaid),
+              };
+            });
           }
         } else if (entityType === 'van_log') {
           const item = prev.vanLogs.find((v) => v.id === id);
@@ -2514,8 +2671,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!prev.expenses.some((e) => e.id === obj.id)) patch.expenses = [obj, ...prev.expenses];
         } else if (target.entityType === 'raw_material') {
           const obj = data as unknown as RawMaterialPurchase;
-          if (!prev.rawMaterials.some((r) => r.id === obj.id))
+          if (!prev.rawMaterials.some((r) => r.id === obj.id)) {
             patch.rawMaterials = [obj, ...prev.rawMaterials];
+            const itemBilled = obj.entryType === 'payment' ? 0 : Math.max(0, obj.totalCost);
+            const itemPaid = Math.max(0, obj.paidAmount);
+            const cleanSup = (obj.supplierName || '').trim().toLowerCase();
+            patch.suppliers = prev.suppliers.map((s) => {
+              if (s.id !== obj.supplierId && s.name.trim().toLowerCase() !== cleanSup) return s;
+              const nextBilled = s.totalBilled + itemBilled;
+              const nextPaid = s.totalPaid + itemPaid;
+              return {
+                ...s,
+                totalBilled: nextBilled,
+                totalPaid: nextPaid,
+                balanceDue: Math.max(0, nextBilled - nextPaid),
+              };
+            });
+          }
         } else if (target.entityType === 'van_log') {
           const obj = data as unknown as VanDeliveryLog;
           if (!prev.vanLogs.some((v) => v.id === obj.id)) patch.vanLogs = [obj, ...prev.vanLogs];
@@ -2717,16 +2889,86 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [authUser]
   );
 
-  const addSupplier = useCallback(
-    (supplier: Omit<Supplier, 'id'>) => {
+  const addKhataProfile = useCallback(
+    (profile: Omit<KhataProfile, 'id' | 'createdAt'>): KhataProfile => {
+      const created: KhataProfile = {
+        ...profile,
+        id: `kp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        createdAt: new Date().toISOString(),
+      };
       setState((prev) => ({
         ...prev,
-        suppliers: [{ ...supplier, id: `sup-${Date.now()}` }, ...prev.suppliers],
-        auditLogs: appendAudit(prev.auditLogs, 'সাপ্লায়ার যোগ', supplier.name),
+        khataProfiles: [created, ...prev.khataProfiles],
+        auditLogs: appendAudit(
+          prev.auditLogs,
+          'নতুন প্রোফাইল সেভ',
+          `${created.name} (${created.group})`
+        ),
       }));
+      return created;
     },
     [authUser]
   );
+
+  const updateKhataProfile = useCallback((id: string, patch: Partial<KhataProfile>) => {
+    setState((prev) => ({
+      ...prev,
+      khataProfiles: prev.khataProfiles.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }));
+  }, []);
+
+  const deleteKhataProfile = useCallback(
+    (id: string) => {
+      setState((prev) => {
+        const target = prev.khataProfiles.find((p) => p.id === id);
+        return {
+          ...prev,
+          khataProfiles: prev.khataProfiles.filter((p) => p.id !== id),
+          auditLogs: target
+            ? appendAudit(prev.auditLogs, 'প্রোফাইল ডিলিট', `${target.name} (${target.group})`)
+            : prev.auditLogs,
+        };
+      });
+    },
+    [authUser]
+  );
+
+  const addSupplier = useCallback(
+    (supplier: Omit<Supplier, 'id'>): Supplier => {
+      const created: Supplier = {
+        ...supplier,
+        active: supplier.active ?? true,
+        openingDue: supplier.openingDue ?? supplier.totalBilled,
+        balanceDue: Math.max(0, supplier.totalBilled - supplier.totalPaid),
+        id: `sup-${Date.now()}`,
+      };
+      setState((prev) => ({
+        ...prev,
+        suppliers: [created, ...prev.suppliers],
+        auditLogs: appendAudit(prev.auditLogs, 'সাপ্লায়ার প্রোফাইল যোগ', created.name),
+      }));
+      return created;
+    },
+    [authUser]
+  );
+
+  const updateSupplier = useCallback((id: string, patch: Partial<Supplier>) => {
+    setState((prev) => ({
+      ...prev,
+      suppliers: prev.suppliers.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...patch };
+        const nextBilled = Math.max(0, next.totalBilled);
+        const nextPaid = Math.max(0, next.totalPaid);
+        return {
+          ...next,
+          totalBilled: nextBilled,
+          totalPaid: nextPaid,
+          balanceDue: Math.max(0, nextBilled - nextPaid),
+        };
+      }),
+    }));
+  }, []);
 
   const recordSupplierPayment = useCallback(
     (
@@ -2734,41 +2976,54 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       amount: number,
       note?: string,
       paymentMethod: PaymentMethod = 'Cash',
-      bankName?: string
+      bankName?: string,
+      date?: string,
+      materialNote?: string
     ) => {
       if (amount <= 0) return;
       const nowIso = new Date().toISOString();
+      const targetDate = date || todayBdDate();
+      const actor = authUser?.name ?? 'Manager';
+
       setState((prev) => {
         const sup = prev.suppliers.find((s) => s.id === supplierId);
         if (!sup) return prev;
-        const exp: Expense = {
-          id: `exp-sup-${Date.now()}`,
-          category: 'সাপ্লায়ার বকেয়া পরিশোধ',
-          title: `${sup.name} — বকেয়া পরিশোধ`,
-          amount,
+        const payEntry: RawMaterialPurchase = {
+          id: `rm-pay-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          entryType: 'payment',
+          supplierId: sup.id,
+          materialName:
+            materialNote?.trim() || sup.materialSpecialty || 'সাপ্লায়ার বকেয়া / তাগাদা জমা',
+          supplierName: sup.name,
+          qtyKg: 0,
+          ratePerKg: 0,
+          previousDue: 0,
+          totalCost: 0,
+          paidAmount: amount,
+          dueAmount: 0,
           paymentMethod,
           bankName: paymentMethod === 'Bank' ? bankName : undefined,
-          date: todayBdDate(),
-          note: note?.trim() || 'সাপ্লায়ার পেমেন্ট',
-          recordedBy: authUser?.name ?? 'Manager',
+          date: targetDate,
+          note: note?.trim() || 'সাপ্লায়ার / পাওনাদার তাগাদা জমা',
+          recordedBy: actor,
           createdAt: nowIso,
         };
         return {
           ...prev,
-          suppliers: prev.suppliers.map((s) =>
-            s.id === supplierId
-              ? {
-                  ...s,
-                  totalPaid: s.totalPaid + amount,
-                  balanceDue: Math.max(0, s.balanceDue - amount),
-                }
-              : s
-          ),
-          expenses: [exp, ...prev.expenses],
+          suppliers: prev.suppliers.map((s) => {
+            if (s.id !== supplierId) return s;
+            const nextPaid = s.totalPaid + amount;
+            return {
+              ...s,
+              totalPaid: nextPaid,
+              balanceDue: Math.max(0, s.totalBilled - nextPaid),
+            };
+          }),
+          rawMaterials: [payEntry, ...prev.rawMaterials],
           auditLogs: appendAudit(
             prev.auditLogs,
-            'সাপ্লায়ার পেমেন্ট',
-            `${sup.name}-কে ৳${amount} পরিশোধ (${paymentMethod})${note ? ` · ${note}` : ''}`
+            'সাপ্লায়ার পেমেন্ট (জমা)',
+            `${sup.name}-কে ৳${amount} জমা (${paymentMethod})${note ? ` · ${note}` : ''}`
           ),
         };
       });
@@ -2959,6 +3214,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       dailyCashIns: [],
       deletedItems: [],
       customSuggestions: normalizeCustomSuggestions(current.customSuggestions),
+      khataProfiles: (current.khataProfiles ?? []).map((p) => ({ ...p, openingBalance: 0 })),
       factoryResetAt: resetIso,
       settings: freshSettings,
     };
@@ -3215,6 +3471,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         recordLoanPayment,
         addCustomSuggestion,
         removeCustomSuggestion,
+        addKhataProfile,
+        updateKhataProfile,
+        deleteKhataProfile,
         addLoadUnloadEntry,
         addProductionEntry,
         addReturnDamageEntry,
@@ -3224,6 +3483,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         archiveAndDeleteRecord,
         restoreDeletedRecord,
         addSupplier,
+        updateSupplier,
         recordSupplierPayment,
         addExpense,
         addDailyCashIn,

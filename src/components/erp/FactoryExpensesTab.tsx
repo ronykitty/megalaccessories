@@ -13,6 +13,7 @@ import {
   Landmark,
   PackageOpen,
   Plus,
+  Printer,
   Trash2,
   Truck,
   User,
@@ -29,7 +30,10 @@ import type {
   BankLoan,
   CustomSuggestionBucket,
   ExpenseCategory,
+  KhataProfile,
+  KhataProfileGroup,
   PaymentMethod,
+  Supplier,
   VanDeliveryLog,
   VanDriver,
 } from '../../types';
@@ -44,6 +48,7 @@ import {
   type ThursdayWeekInfo,
 } from '../../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+import { PartyStatementModal, type PartyStatementTarget } from './PartyStatementModal';
 
 interface DriverPortalCred {
   workerType: 'staff' | 'van_driver';
@@ -54,9 +59,23 @@ interface DriverPortalCred {
   updatedAt: string;
 }
 
+const PROFILE_GROUP_LABELS: Record<KhataProfileGroup, string> = {
+  workshop: 'ওয়ার্কশপ প্রোফাইল',
+  cnc: 'CNC পার্টি প্রোফাইল',
+  shaper: 'শেপায়ার্ড প্রোফাইল',
+  dice_machine: 'ডাইশ ও মেশিন প্রোফাইল',
+  haolat: 'হাওলাদ পার্টি প্রোফাইল',
+  load_unload: 'লোড/আনলোড ট্রান্সপোর্ট প্রোফাইল',
+  license_vat: 'লাইসেন্স / টিন / ভ্যাট প্রোফাইল',
+  utility_bill: 'বিদ্যুৎ / ওয়াশা / ভাড়া প্রোফাইল',
+  general_party: 'অন্যান্য / বসের পার্টি প্রোফাইল',
+};
+
 export const FactoryExpensesTab: React.FC = () => {
   const {
     rawMaterials,
+    suppliers,
+    khataProfiles,
     vanDrivers,
     vanLogs,
     loadUnloadLogs,
@@ -67,6 +86,9 @@ export const FactoryExpensesTab: React.FC = () => {
     authUser,
     authToken,
     addRawMaterialPurchase,
+    addSupplier,
+    updateSupplier,
+    addKhataProfile,
     addVanDriver,
     updateVanDriver,
     recordVanDelivery,
@@ -107,8 +129,12 @@ export const FactoryExpensesTab: React.FC = () => {
     confirmLabel: string;
     tone?: 'danger' | 'warning';
   } | null>(null);
+  const [statementTarget, setStatementTarget] = useState<PartyStatementTarget | null>(null);
 
-  // 1. Raw Material State (string-backed numeric inputs + previousDue)
+  // 1. Raw Material & Supplier Profile State
+  const [rawEntryMode, setRawEntryMode] = useState<'purchase' | 'payment'>('purchase');
+  const [matSupplierId, setMatSupplierId] = useState<string>(() => suppliers[0]?.id ?? '__custom__');
+  const [selSupFilter, setSelSupFilter] = useState<string>('all');
   const [matName, setMatName] = useState('ভার্জিন পিপি দানা (PP Granules)');
   const [matSup, setMatSup] = useState('');
   const [matKgInput, setMatKgInput] = useState('100');
@@ -121,6 +147,28 @@ export const FactoryExpensesTab: React.FC = () => {
   const [matTrxId, setMatTrxId] = useState('');
   const [matDate, setMatDate] = useState(() => todayBdDate());
   const [matNote, setMatNote] = useState('');
+
+  // Supplier Add / Edit Profile Modal State
+  const [supModalOpen, setSupModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [supNameInput, setSupNameInput] = useState('');
+  const [supContactInput, setSupContactInput] = useState('');
+  const [supPhoneInput, setSupPhoneInput] = useState('');
+  const [supAddrInput, setSupAddrInput] = useState('');
+  const [supSpecInput, setSupSpecInput] = useState('');
+  const [supBilledInput, setSupBilledInput] = useState('0');
+  const [supPaidAmtInput, setSupPaidAmtInput] = useState('0');
+  const [supPhotoInput, setSupPhotoInput] = useState('');
+  const [supActiveInput, setSupActiveInput] = useState(true);
+
+  // Quick Khata Profile Creator Modal / Inline State
+  const [selectedProfileByGroup, setSelectedProfileByGroup] = useState<Record<string, string>>({});
+  const [quickProfileGroup, setQuickProfileGroup] = useState<KhataProfileGroup | null>(null);
+  const [qpName, setQpName] = useState('');
+  const [qpPhone, setQpPhone] = useState('');
+  const [qpAddr, setQpAddr] = useState('');
+  const [qpSpec, setQpSpec] = useState('');
+  const [qpDefaultAmt, setQpDefaultAmt] = useState('');
 
   // 2. Load / Unload Labor State
   const [luMode, setLuMode] = useState<'load' | 'unload'>('unload');
@@ -254,9 +302,116 @@ export const FactoryExpensesTab: React.FC = () => {
     }
   }, [vanDrivers, selDriverId]);
 
+  useEffect(() => {
+    if (
+      matSupplierId !== '__custom__' &&
+      suppliers.length > 0 &&
+      !suppliers.some((s) => s.id === matSupplierId)
+    ) {
+      setMatSupplierId(suppliers[0].id);
+    }
+  }, [suppliers, matSupplierId]);
+
   const showToast = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(''), 3200);
+  };
+
+  const selectedSupplier = useMemo(
+    () => (matSupplierId !== '__custom__' ? suppliers.find((s) => s.id === matSupplierId) : undefined),
+    [matSupplierId, suppliers]
+  );
+
+  const filteredRawMaterials = useMemo(() => {
+    if (selSupFilter === 'all') return rawMaterials;
+    const filterSup = suppliers.find((s) => s.id === selSupFilter);
+    const filterName = (filterSup?.name || '').trim().toLowerCase();
+    return rawMaterials.filter(
+      (r) =>
+        r.supplierId === selSupFilter ||
+        (filterName && (r.supplierName || '').trim().toLowerCase() === filterName)
+    );
+  }, [rawMaterials, selSupFilter, suppliers]);
+
+  const rawFilteredTotals = useMemo(() => {
+    const billed = filteredRawMaterials.reduce(
+      (s, r) => s + (r.entryType === 'payment' ? 0 : Math.max(0, r.totalCost)),
+      0
+    );
+    const paid = filteredRawMaterials.reduce((s, r) => s + Math.max(0, r.paidAmount), 0);
+    return {
+      billed,
+      paid,
+      due: Math.max(0, billed - paid),
+      advance: Math.max(0, paid - billed),
+    };
+  }, [filteredRawMaterials]);
+
+  const openAddSupplierModal = () => {
+    setEditingSupplier(null);
+    setSupNameInput('');
+    setSupContactInput('');
+    setSupPhoneInput('');
+    setSupAddrInput('');
+    setSupSpecInput('ভার্জিন পিপি দানা / পাউডার');
+    setSupBilledInput('0');
+    setSupPaidAmtInput('0');
+    setSupPhotoInput('');
+    setSupActiveInput(true);
+    setSupModalOpen(true);
+  };
+
+  const openEditSupplierModal = (sup: Supplier) => {
+    setEditingSupplier(sup);
+    setSupNameInput(sup.name);
+    setSupContactInput(sup.contactPerson || '');
+    setSupPhoneInput(sup.phone || '');
+    setSupAddrInput(sup.address || '');
+    setSupSpecInput(sup.materialSpecialty || '');
+    setSupBilledInput(String(sup.totalBilled || 0));
+    setSupPaidAmtInput(String(sup.totalPaid || 0));
+    setSupPhotoInput(sup.photoUrl || '');
+    setSupActiveInput(sup.active ?? true);
+    setSupModalOpen(true);
+  };
+
+  const handleSaveSupplierProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!supNameInput.trim()) return;
+    const billedNum = Math.max(0, Number(toEnDigits(supBilledInput)) || 0);
+    const paidNum = Math.max(0, Number(toEnDigits(supPaidAmtInput)) || 0);
+    if (editingSupplier) {
+      updateSupplier(editingSupplier.id, {
+        name: supNameInput.trim(),
+        contactPerson: supContactInput.trim(),
+        phone: normalizeBdPhone(supPhoneInput) || supPhoneInput.trim(),
+        address: supAddrInput.trim(),
+        materialSpecialty: supSpecInput.trim() || undefined,
+        totalBilled: billedNum,
+        totalPaid: paidNum,
+        photoUrl: supPhotoInput || editingSupplier.photoUrl,
+        active: supActiveInput,
+      });
+      showToast(`${supNameInput.trim()} সাপ্লায়ার প্রোফাইল আপডেট হয়েছে।`);
+    } else {
+      const created = addSupplier({
+        name: supNameInput.trim(),
+        contactPerson: supContactInput.trim(),
+        phone: normalizeBdPhone(supPhoneInput) || supPhoneInput.trim(),
+        address: supAddrInput.trim(),
+        materialSpecialty: supSpecInput.trim() || undefined,
+        photoUrl: supPhotoInput || LOGO_ICON_512,
+        openingDue: billedNum,
+        active: supActiveInput,
+        totalBilled: billedNum,
+        totalPaid: paidNum,
+        balanceDue: Math.max(0, billedNum - paidNum),
+      });
+      setMatSupplierId(created.id);
+      setMatSup(created.name);
+      showToast(`${created.name} সাপ্লায়ার প্রোফাইল সেভ হয়েছে।`);
+    }
+    setSupModalOpen(false);
   };
 
   // Raw Material calculations
@@ -265,16 +420,50 @@ export const FactoryExpensesTab: React.FC = () => {
   const matPrevDue = Math.max(0, Number(toEnDigits(matPrevDueInput)) || 0);
   const matPaid = Math.max(0, Number(toEnDigits(matPaidInput)) || 0);
   const matSubtotal = Math.round(matKg * matRate);
-  const matTotal = matSubtotal + matPrevDue;
-  const matDue = Math.max(0, matTotal - matPaid);
+  const matTotal = rawEntryMode === 'payment' ? 0 : matSubtotal + matPrevDue;
+  const matDue = rawEntryMode === 'payment' ? 0 : Math.max(0, matTotal - matPaid);
 
   const handleRawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedSupName = selectedSupplier?.name ?? (matSup.trim() || 'স্থানীয় সাপ্লায়ার');
+    if (rawEntryMode === 'payment') {
+      if (matPaid <= 0) return;
+      addRawMaterialPurchase({
+        entryType: 'payment',
+        supplierId: selectedSupplier?.id,
+        supplierName: resolvedSupName,
+        materialName: matName.trim() || 'বকেয়া / তাগাদা জমা',
+        qtyKg: 0,
+        ratePerKg: 0,
+        previousDue: 0,
+        totalCost: 0,
+        paidAmount: matPaid,
+        dueAmount: 0,
+        paymentMethod: matMethod,
+        bankName: matMethod === 'Bank' ? matBankName : undefined,
+        senderNumber:
+          matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket'
+            ? normalizeBdPhone(matSenderNum) || matSenderNum.trim() || undefined
+            : undefined,
+        trxId: matTrxId.trim() || undefined,
+        date: matDate,
+        note: matNote.trim() || 'সাপ্লায়ার তাগাদা / বকেয়া পরিশোধ',
+      });
+      setMatPaidInput('');
+      setMatSenderNum('');
+      setMatTrxId('');
+      setMatNote('');
+      showToast(`${resolvedSupName}-কে ${formatBDT(matPaid)} জমা সাপ্লায়ার খাতায় সমন্বয় হয়েছে।`);
+      return;
+    }
+
     if (!matName.trim() || matKg <= 0) return;
     addCustomSuggestion('raw_material', matName.trim());
     addRawMaterialPurchase({
+      entryType: 'purchase',
+      supplierId: selectedSupplier?.id,
       materialName: matName.trim(),
-      supplierName: matSup.trim() || 'স্থানীয় সাপ্লায়ার',
+      supplierName: resolvedSupName,
       qtyKg: matKg,
       ratePerKg: matRate,
       previousDue: matPrevDue,
@@ -296,7 +485,7 @@ export const FactoryExpensesTab: React.FC = () => {
     setMatSenderNum('');
     setMatTrxId('');
     setMatNote('');
-    showToast('কাঁচামাল/পাউডার ক্রয় হিসাব সেভ করা হয়েছে।');
+    showToast(`${resolvedSupName} — কাঁচামাল/পাউডার ক্রয় হিসাব সেভ করা হয়েছে।`);
   };
 
   // Load/Unload calculations
@@ -318,6 +507,7 @@ export const FactoryExpensesTab: React.FC = () => {
       .map((s) => s.name);
 
     addLoadUnloadEntry({
+      profileId: selectedProfileByGroup.load_unload || undefined,
       mode: luMode,
       partyName: luParty.trim(),
       materialType: material,
@@ -625,12 +815,142 @@ export const FactoryExpensesTab: React.FC = () => {
     showToast('নতুন ভ্যান চালক যুক্ত হয়েছে।');
   };
 
+  const openQuickProfileModal = (group: KhataProfileGroup) => {
+    setQuickProfileGroup(group);
+    setQpName('');
+    setQpPhone('');
+    setQpAddr('');
+    setQpSpec('');
+    setQpDefaultAmt('');
+  };
+
+  const handleSaveQuickProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickProfileGroup || !qpName.trim()) return;
+    const created = addKhataProfile({
+      group: quickProfileGroup,
+      name: qpName.trim(),
+      phone: normalizeBdPhone(qpPhone) || qpPhone.trim() || undefined,
+      address: qpAddr.trim() || undefined,
+      specialty: qpSpec.trim() || undefined,
+      defaultAmount: Math.max(0, Number(toEnDigits(qpDefaultAmt)) || 0) || undefined,
+      active: true,
+    });
+    applySavedKhataProfile(quickProfileGroup, created);
+    setQuickProfileGroup(null);
+    showToast(`${created.name} প্রোফাইল সেভ হয়েছে।`);
+  };
+
+  const applySavedKhataProfile = (group: KhataProfileGroup, profile: KhataProfile | null) => {
+    setSelectedProfileByGroup((prev) => ({
+      ...prev,
+      [group]: profile?.id ?? '',
+    }));
+    if (!profile) return;
+    if (group === 'workshop') {
+      setWsShopName(profile.name);
+      if (profile.defaultAmount) setExpAmountInput(String(profile.defaultAmount));
+    } else if (group === 'cnc' || group === 'shaper' || group === 'dice_machine') {
+      setDmWorkName(profile.name);
+      if (!expTitle.trim() && profile.specialty) setExpTitle(profile.specialty);
+      if (profile.defaultAmount) setExpAmountInput(String(profile.defaultAmount));
+    } else if (group === 'load_unload') {
+      setLuParty(profile.name);
+      if (profile.defaultAmount) setLuRateInput(String(profile.defaultAmount));
+    } else if (group === 'license_vat') {
+      setLicTitle(profile.name);
+      if (profile.defaultAmount) setLicAmountInput(String(profile.defaultAmount));
+    } else if (group === 'utility_bill' || group === 'general_party') {
+      setExpTitle(profile.name);
+      if (profile.defaultAmount) setExpAmountInput(String(profile.defaultAmount));
+    }
+  };
+
+  const renderSavedProfilePicker = (group: KhataProfileGroup) => {
+    const groupProfiles = khataProfiles.filter((p) => p.group === group && p.active !== false);
+    const activeId = selectedProfileByGroup[group] ?? '';
+    return (
+      <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-700">
+            সেভ করা {PROFILE_GROUP_LABELS[group]} ({groupProfiles.length})
+          </span>
+          <div className="flex items-center gap-1.5">
+            {activeId && (
+              <button
+                type="button"
+                onClick={() =>
+                  setStatementTarget({
+                    kind: 'khata_profile',
+                    profileId: activeId,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-900 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+              >
+                <Printer className="w-3 h-3" /> স্টেটমেন্ট PDF
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openQuickProfileModal(group)}
+              className="px-2 py-1 rounded bg-blue-900 text-white text-[10px] font-semibold inline-flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" /> নতুন প্রোফাইল সেভ
+            </button>
+          </div>
+        </div>
+        {groupProfiles.length > 0 ? (
+          <>
+            <select
+              value={activeId}
+              onChange={(e) => {
+                const found = groupProfiles.find((p) => p.id === e.target.value) ?? null;
+                applySavedKhataProfile(group, found);
+              }}
+              className="w-full h-9 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
+            >
+              <option value="">-- প্রোফাইল থেকে বেছে নিন (অথবা নিচে লিখুন) --</option>
+              {groupProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.phone ? ` (${p.phone})` : ''}
+                  {p.defaultAmount ? ` — ${formatBDT(p.defaultAmount)}` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              {groupProfiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applySavedKhataProfile(group, p)}
+                  className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold whitespace-nowrap ${
+                    activeId === p.id
+                      ? 'bg-blue-900 text-white border-blue-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="text-[11px] text-slate-500">
+            ভেতরে প্রোফাইল সেভ করে রাখলে পরবর্তীতে এক ক্লিকেই নাম ও বিবরণ বসে যাবে।
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const handleExpenseSubmit = (
     category: ExpenseCategory,
     subTypeVal: string | undefined,
     e: React.FormEvent,
     suggestionBucket?: CustomSuggestionBucket,
-    customSaveValue?: string
+    customSaveValue?: string,
+    profileGroup?: KhataProfileGroup
   ) => {
     e.preventDefault();
     const amt = Number(toEnDigits(expAmountInput));
@@ -639,7 +959,11 @@ export const FactoryExpensesTab: React.FC = () => {
       const valToSave = (customSaveValue ?? expTitle).trim();
       if (valToSave) addCustomSuggestion(suggestionBucket, valToSave);
     }
+    const selPid = profileGroup ? selectedProfileByGroup[profileGroup] : undefined;
+    const selProf = selPid ? khataProfiles.find((p) => p.id === selPid) : undefined;
     addExpense({
+      profileId: selProf?.id,
+      profileName: selProf?.name,
       category,
       subType: subTypeVal,
       title: expTitle.trim(),
@@ -660,7 +984,11 @@ export const FactoryExpensesTab: React.FC = () => {
     const amt = Number(toEnDigits(licAmountInput));
     if (!licTitle.trim() || !Number.isFinite(amt) || amt <= 0) return;
     addCustomSuggestion('license_vat', licTitle.trim());
+    const selPid = selectedProfileByGroup.license_vat;
+    const selProf = selPid ? khataProfiles.find((p) => p.id === selPid) : undefined;
     addExpense({
+      profileId: selProf?.id,
+      profileName: selProf?.name,
       category: 'লাইসেন্স ও বাৎসরিক কর',
       subType: licTitle.trim(),
       title: licTitle.trim(),
@@ -758,244 +1086,636 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 1. Raw Materials & Powder */}
+      {/* 1. Raw Materials & Powder + Individual Supplier Profiles */}
       {subTab === 'raw' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
-            <h2 className="text-sm font-bold text-slate-900">কাঁচামাল ও পাউডার ক্রয় এন্ট্রি</h2>
-            <div className="flex flex-wrap gap-1.5">
-              {(customSuggestions.raw_material ?? []).map((rmSuggest) => (
+        <div className="space-y-5">
+          {/* Supplier Profiles Horizontal Scroll Strip (Like Staff / Van Driver Profiles) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  কাঁচামাল / পাউডার সাপ্লায়ার প্রোফাইল ({suppliers.length} জন)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  যে কোনো সাপ্লায়ার কার্ডে ক্লিক করলে এন্ট্রি ফর্ম ও নিচের হিসাব ফিল্টার হবে; নতুন প্রোফাইল বা এডিট ভেতর থেকে করুন
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {selSupFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelSupFilter('all')}
+                    className="h-9 px-3 border border-slate-300 bg-slate-50 hover:bg-slate-100 rounded-lg text-xs font-semibold text-slate-700"
+                  >
+                    সব সাপ্লায়ার দেখুন
+                  </button>
+                )}
                 <button
-                  key={rmSuggest}
                   type="button"
-                  onClick={() => setMatName(rmSuggest)}
-                  className={`px-2 py-1 rounded text-[11px] border ${
-                    matName === rmSuggest
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  onClick={openAddSupplierModal}
+                  className="h-9 px-3.5 bg-blue-900 hover:bg-blue-950 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" /> নতুন সাপ্লায়ার প্রোফাইল
+                </button>
+              </div>
+            </div>
+
+            {suppliers.length === 0 ? (
+              <p className="text-xs text-slate-500 py-2">
+                এখনো কোনো সাপ্লায়ার প্রোফাইল নেই। "+ নতুন সাপ্লায়ার প্রোফাইল" বাটনে ক্লিক করে যোগ করুন।
+              </p>
+            ) : (
+              <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
+                {suppliers.map((sup) => {
+                  const netDiff = sup.totalBilled - sup.totalPaid;
+                  const isSelected = matSupplierId === sup.id;
+                  const isFiltered = selSupFilter === sup.id;
+                  return (
+                    <div
+                      key={sup.id}
+                      onClick={() => {
+                        setMatSupplierId(sup.id);
+                        setMatSup(sup.name);
+                        setSelSupFilter(isFiltered ? 'all' : sup.id);
+                      }}
+                      className={`min-w-[250px] max-w-[270px] shrink-0 snap-start border rounded-xl p-3.5 cursor-pointer transition-colors space-y-2.5 ${
+                        isSelected || isFiltered
+                          ? 'border-blue-900 bg-blue-50/40'
+                          : 'border-slate-200 bg-white hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={sup.photoUrl || LOGO_ICON_512}
+                          alt={sup.name}
+                          className="w-10 h-10 rounded-full object-cover border border-slate-200 bg-white shrink-0"
+                        />
+                        <div className="min-w-0 flex-1 text-xs">
+                          <span className="font-bold text-slate-900 block truncate">{sup.name}</span>
+                          <span className="font-mono text-[11px] text-slate-500 block truncate">
+                            {sup.phone || sup.contactPerson || 'ফোন যুক্ত নেই'}
+                          </span>
+                          {sup.materialSpecialty && (
+                            <span className="text-[10px] text-blue-800 block truncate">
+                              {sup.materialSpecialty}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setStatementTarget({ kind: 'supplier', supplierId: sup.id });
+                            }}
+                            title="সাপ্লায়ার স্টেটমেন্ট PDF / প্রিন্ট"
+                            className="p-1.5 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-lg text-blue-900 shrink-0"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditSupplierModal(sup);
+                            }}
+                            title="সাপ্লায়ার প্রোফাইল এডিট"
+                            className="p-1.5 border border-slate-300 rounded-lg hover:bg-white text-slate-700 shrink-0"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 text-[11px] pt-2 border-t border-slate-100">
+                        <div className="bg-slate-50 rounded-lg p-1.5">
+                          <span className="text-[10px] text-slate-500 block">মোট বিল</span>
+                          <span className="font-mono font-bold text-slate-900">
+                            {formatBDT(sup.totalBilled)}
+                          </span>
+                        </div>
+                        <div className="bg-emerald-50 rounded-lg p-1.5">
+                          <span className="text-[10px] text-slate-500 block">মোট জমা</span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            {formatBDT(sup.totalPaid)}
+                          </span>
+                        </div>
+                        <div
+                          className={`rounded-lg p-1.5 ${
+                            netDiff > 0
+                              ? 'bg-rose-50'
+                              : netDiff < 0
+                                ? 'bg-amber-50'
+                                : 'bg-emerald-50'
+                          }`}
+                        >
+                          <span className="text-[10px] text-slate-600 block">
+                            {netDiff < 0 ? 'অগ্রিম জমা' : 'বাকি পাওনা'}
+                          </span>
+                          <span
+                            className={`font-mono font-bold ${
+                              netDiff > 0
+                                ? 'text-rose-700'
+                                : netDiff < 0
+                                  ? 'text-amber-700'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            {netDiff > 0
+                              ? formatBDT(netDiff)
+                              : netDiff < 0
+                                ? formatBDT(Math.abs(netDiff))
+                                : '৳0'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  {rawEntryMode === 'payment'
+                    ? 'সাপ্লায়ার টাকা জমা / তাগাদা পরিশোধ'
+                    : 'কাঁচামাল ও পাউডার ক্রয় এন্ট্রি'}
+                </h2>
+              </div>
+
+              {/* 2-Mode Toggle: Purchase vs Deposit Only */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setRawEntryMode('purchase')}
+                  className={`h-9 rounded-md font-semibold ${
+                    rawEntryMode === 'purchase'
+                      ? 'bg-blue-900 text-white'
+                      : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  {rmSuggest}
+                  কাঁচামাল ক্রয় (Purchase)
                 </button>
-              ))}
-            </div>
-            <form onSubmit={handleRawSubmit} className="space-y-2.5 text-xs">
-              <input
-                required
-                list="rm-suggest-list"
-                placeholder="কাঁচামাল / পাউডারের নাম (যেমন: পিপি দানা / পাউডার)"
-                value={matName}
-                onChange={(e) => setMatName(e.target.value)}
-                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-              />
-              <datalist id="rm-suggest-list">
-                {(customSuggestions.raw_material ?? []).map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
-              <input
-                required
-                placeholder="সাপ্লায়ার / পার্টির নাম"
-                value={matSup}
-                onChange={(e) => setMatSup(e.target.value)}
-                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <span className="text-[10px] text-slate-500 block">পরিমাণ (কেজি)</span>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={matKgInput}
-                    onChange={(e) => setMatKgInput(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">দর / কেজি (৳)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    required
-                    value={matRateInput}
-                    onChange={(e) => setMatRateInput(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">আজকের মাল</span>
-                  <div className="h-9 px-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center font-mono font-bold">
-                    {formatBDT(matSubtotal)}
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setRawEntryMode('payment')}
+                  className={`h-9 rounded-md font-semibold ${
+                    rawEntryMode === 'payment'
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  শুধু টাকা জমা (তাগাদা)
+                </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <form onSubmit={handleRawSubmit} className="space-y-2.5 text-xs">
                 <div>
-                  <span className="text-[10px] text-slate-500 block">পূর্বের বাকি (৳)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={matPrevDueInput}
-                    onChange={(e) => setMatPrevDueInput(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">সর্বমোট বিল</span>
-                  <div className="h-9 px-2.5 bg-blue-50 border border-blue-200 text-blue-950 rounded-lg flex items-center font-mono font-bold">
-                    {formatBDT(matTotal)}
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">নগদ/ব্যাংক জমা</span>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="0"
-                    value={matPaidInput}
-                    onChange={(e) => setMatPaidInput(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <span className="text-[10px] text-slate-500 block">পেমেন্ট মাধ্যম</span>
+                  <span className="text-[10px] text-slate-500 block mb-1">
+                    সাপ্লায়ার / পার্টি নির্বাচন করুন
+                  </span>
                   <select
-                    value={matMethod}
-                    onChange={(e) => setMatMethod(e.target.value as PaymentMethod)}
-                    className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    value={matSupplierId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMatSupplierId(val);
+                      const found = suppliers.find((s) => s.id === val);
+                      if (found) setMatSup(found.name);
+                    }}
+                    className="w-full h-10 px-2.5 border border-slate-300 rounded-lg bg-white font-semibold"
                   >
-                    <option value="Cash">Cash</option>
-                    <option value="Bank">Bank</option>
-                    <option value="bKash">bKash</option>
-                    <option value="Nagad">Nagad</option>
-                    <option value="Rocket">Rocket</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} — বাকি: {formatBDT(s.balanceDue)}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ নতুন সাপ্লায়ারের নাম লিখুন</option>
                   </select>
                 </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">তারিখ</span>
+
+                {matSupplierId === '__custom__' && (
                   <input
-                    type="date"
-                    value={matDate}
-                    onChange={(e) => setMatDate(e.target.value)}
-                    className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                    required
+                    placeholder="নতুন সাপ্লায়ার / পার্টির নাম (অটো প্রোফাইল হবে)"
+                    value={matSup}
+                    onChange={(e) => setMatSup(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
                   />
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">অবশিষ্ট বাকি</span>
-                  <div className="h-9 px-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg flex items-center font-mono font-bold">
-                    {formatBDT(matDue)}
+                )}
+
+                {selectedSupplier && (
+                  <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                    <span className="text-slate-600">
+                      মোট বিল: <strong>{formatBDT(selectedSupplier.totalBilled)}</strong> · জমা:{' '}
+                      <strong className="text-emerald-700">
+                        {formatBDT(selectedSupplier.totalPaid)}
+                      </strong>
+                    </span>
+                    <span
+                      className={
+                        selectedSupplier.balanceDue > 0
+                          ? 'text-rose-700 font-bold'
+                          : 'text-emerald-700 font-bold'
+                      }
+                    >
+                      বর্তমান বাকি: {formatBDT(selectedSupplier.balanceDue)}
+                    </span>
+                  </div>
+                )}
+
+                {rawEntryMode === 'purchase' && (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(customSuggestions.raw_material ?? []).map((rmSuggest) => (
+                        <button
+                          key={rmSuggest}
+                          type="button"
+                          onClick={() => setMatName(rmSuggest)}
+                          className={`px-2 py-1 rounded text-[11px] border ${
+                            matName === rmSuggest
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {rmSuggest}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      required
+                      list="rm-suggest-list"
+                      placeholder="কাঁচামাল / পাউডারের নাম (যেমন: পিপি দানা / পাউডার)"
+                      value={matName}
+                      onChange={(e) => setMatName(e.target.value)}
+                      className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                    />
+                    <datalist id="rm-suggest-list">
+                      {(customSuggestions.raw_material ?? []).map((item) => (
+                        <option key={item} value={item} />
+                      ))}
+                    </datalist>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">পরিমাণ (কেজি)</span>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          required
+                          value={matKgInput}
+                          onChange={(e) => setMatKgInput(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">দর / কেজি (৳)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          required
+                          value={matRateInput}
+                          onChange={(e) => setMatRateInput(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">আজকের মাল</span>
+                        <div className="h-9 px-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center font-mono font-bold">
+                          {formatBDT(matSubtotal)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">
+                          অতিরিক্ত পূর্বের বাকি যোগ (ঐচ্ছিক)
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="0"
+                          value={matPrevDueInput}
+                          onChange={(e) => setMatPrevDueInput(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">সর্বমোট বিল</span>
+                        <div className="h-9 px-2.5 bg-blue-50 border border-blue-200 text-blue-950 rounded-lg flex items-center font-mono font-bold">
+                          {formatBDT(matTotal)}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">নগদ/ব্যাংক জমা</span>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="0"
+                          value={matPaidInput}
+                          onChange={(e) => setMatPaidInput(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {rawEntryMode === 'payment' && (
+                  <div className="space-y-2.5">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block mb-1">
+                        জমার বিবরণ / তাগাদা খাত (ঐচ্ছিক)
+                      </span>
+                      <input
+                        placeholder="বকেয়া / তাগাদা পরিশোধ"
+                        value={matName}
+                        onChange={(e) => setMatName(e.target.value)}
+                        className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-500 block mb-1">
+                        জমার পরিমাণ (৳) — ০ কেজি দিয়ে সরাসরি টাকা জমা হবে
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        placeholder="যেমন: 1000000"
+                        value={matPaidInput}
+                        onChange={(e) => setMatPaidInput(e.target.value)}
+                        className="w-full h-11 px-3 border border-emerald-400 rounded-lg font-mono font-bold text-emerald-900"
+                      />
+                    </div>
+                    {selectedSupplier && (
+                      <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg flex justify-between font-mono text-[11px] text-emerald-950">
+                        <span>জমার পর অবশিষ্ট বাকি:</span>
+                        <strong>
+                          {formatBDT(
+                            Math.max(
+                              0,
+                              selectedSupplier.totalBilled -
+                                (selectedSupplier.totalPaid + matPaid)
+                            )
+                          )}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <span className="text-[10px] text-slate-500 block">পেমেন্ট মাধ্যম</span>
+                    <select
+                      value={matMethod}
+                      onChange={(e) => setMatMethod(e.target.value as PaymentMethod)}
+                      className="w-full h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Cash">Cash</option>
+                      <option value="Bank">Bank</option>
+                      <option value="bKash">bKash</option>
+                      <option value="Nagad">Nagad</option>
+                      <option value="Rocket">Rocket</option>
+                    </select>
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 block">তারিখ</span>
+                    <input
+                      type="date"
+                      value={matDate}
+                      onChange={(e) => setMatDate(e.target.value)}
+                      className="w-full h-9 px-2 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 block">
+                      {rawEntryMode === 'payment' ? 'জমা হচ্ছে' : 'এই বিল বাকি'}
+                    </span>
+                    <div
+                      className={`h-9 px-2.5 rounded-lg flex items-center font-mono font-bold border ${
+                        rawEntryMode === 'payment'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {rawEntryMode === 'payment' ? formatBDT(matPaid) : formatBDT(matDue)}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {matMethod === 'Bank' && (
-                <div className="grid grid-cols-2 gap-2">
+                {selectedSupplier && rawEntryMode === 'purchase' && (
+                  <div className="p-2 bg-blue-50/70 border border-blue-200 rounded-lg flex justify-between font-mono text-[11px] text-blue-950">
+                    <span>এই ক্রয়ের পর সাপ্লায়ারের মোট বাকি:</span>
+                    <strong>
+                      {formatBDT(
+                        Math.max(
+                          0,
+                          selectedSupplier.totalBilled +
+                            matTotal -
+                            (selectedSupplier.totalPaid + matPaid)
+                        )
+                      )}
+                    </strong>
+                  </div>
+                )}
+
+                {matMethod === 'Bank' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={matBankName}
+                      onChange={(e) => setMatBankName(e.target.value)}
+                      className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    >
+                      {BD_BANKS.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      placeholder="চেক / রেফারেন্স নং"
+                      value={matTrxId}
+                      onChange={(e) => setMatTrxId(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                    />
+                  </div>
+                )}
+
+                {(matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket') && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      placeholder={`${matMethod} নাম্বার`}
+                      value={matSenderNum}
+                      onChange={(e) => setMatSenderNum(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
+                    />
+                    <input
+                      placeholder="TrxID"
+                      value={matTrxId}
+                      onChange={(e) => setMatTrxId(e.target.value)}
+                      className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono uppercase"
+                    />
+                  </div>
+                )}
+
+                <input
+                  placeholder="নোট (বস্তা সংখ্যা বা ভাউচার/তাগাদা বিবরণ)"
+                  value={matNote}
+                  onChange={(e) => setMatNote(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  className={`w-full h-10 text-white font-semibold rounded-lg ${
+                    rawEntryMode === 'payment'
+                      ? 'bg-emerald-700 hover:bg-emerald-800'
+                      : 'bg-blue-900 hover:bg-blue-950'
+                  }`}
+                >
+                  {rawEntryMode === 'payment'
+                    ? 'সাপ্লায়ার টাকা জমা সেভ করুন'
+                    : 'ক্রয় হিসাব সেভ করুন'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+              {/* Ledger Summary & Supplier Filter Bar */}
+              <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-3 font-mono">
+                  <span>
+                    বিল: <strong className="text-slate-900">{formatBDT(rawFilteredTotals.billed)}</strong>
+                  </span>
+                  <span>
+                    মোট জমা:{' '}
+                    <strong className="text-emerald-700">{formatBDT(rawFilteredTotals.paid)}</strong>
+                  </span>
+                  <span>
+                    {rawFilteredTotals.advance > 0 ? 'অগ্রিম:' : 'অবশিষ্ট বাকি:'}{' '}
+                    <strong
+                      className={
+                        rawFilteredTotals.due > 0 ? 'text-rose-700' : 'text-emerald-700'
+                      }
+                    >
+                      {rawFilteredTotals.advance > 0
+                        ? formatBDT(rawFilteredTotals.advance)
+                        : formatBDT(rawFilteredTotals.due)}
+                    </strong>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selSupFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStatementTarget({ kind: 'supplier', supplierId: selSupFilter })
+                      }
+                      className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-lg text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <Printer className="w-3 h-3" /> স্টেটমেন্ট PDF
+                    </button>
+                  )}
                   <select
-                    value={matBankName}
-                    onChange={(e) => setMatBankName(e.target.value)}
-                    className="h-9 px-2 border border-slate-300 rounded-lg bg-white"
+                    value={selSupFilter}
+                    onChange={(e) => setSelSupFilter(e.target.value)}
+                    className="h-8 px-2.5 border border-slate-300 rounded-lg bg-white text-[11px] font-semibold"
                   >
-                    {BD_BANKS.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
+                    <option value="all">সব সাপ্লায়ার ({rawMaterials.length})</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
                       </option>
                     ))}
                   </select>
-                  <input
-                    placeholder="চেক / রেফারেন্স নং"
-                    value={matTrxId}
-                    onChange={(e) => setMatTrxId(e.target.value)}
-                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
                 </div>
-              )}
+              </div>
 
-              {(matMethod === 'bKash' || matMethod === 'Nagad' || matMethod === 'Rocket') && (
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    placeholder={`${matMethod} নাম্বার`}
-                    value={matSenderNum}
-                    onChange={(e) => setMatSenderNum(e.target.value)}
-                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono"
-                  />
-                  <input
-                    placeholder="TrxID"
-                    value={matTrxId}
-                    onChange={(e) => setMatTrxId(e.target.value)}
-                    className="h-9 px-2.5 border border-slate-300 rounded-lg font-mono uppercase"
-                  />
-                </div>
-              )}
-
-              <input
-                placeholder="নোট (বস্তা সংখ্যা বা গাড়ি ভাড়া)"
-                value={matNote}
-                onChange={(e) => setMatNote(e.target.value)}
-                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
-              />
-              <button
-                type="submit"
-                className="w-full h-10 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
-              >
-                ক্রয় হিসাব সেভ করুন
-              </button>
-            </form>
-          </div>
-
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-                  <tr>
-                    <th className="py-3 px-4">তারিখ ও কাঁচামাল</th>
-                    <th className="py-3 px-3 text-right">কেজি × দর</th>
-                    <th className="py-3 px-3 text-right">মোট (পূর্বের বাকি সহ)</th>
-                    <th className="py-3 px-4 text-right">জমা / বাকি</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rawMaterials.map((rm) => (
-                    <tr key={rm.id} className="border-b border-slate-100">
-                      <td className="py-3 px-4">
-                        <span className="font-semibold text-slate-900 block">{rm.materialName}</span>
-                        <span className="text-[11px] text-slate-500 block">
-                          {rm.createdAt ? formatDateTime(rm.createdAt) : rm.date} · {rm.supplierName}
-                        </span>
-                        <span className="text-[10px] text-slate-500">
-                          মাধ্যম: {rm.paymentMethod}
-                          {rm.bankName ? ` (${rm.bankName})` : ''}
-                          {rm.trxId ? ` · Trx: ${rm.trxId}` : ''}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono">
-                        {rm.qtyKg} kg × ৳{rm.ratePerKg}
-                        {rm.previousDue > 0 && (
-                          <span className="block text-[10px] text-amber-700">
-                            +পূর্বের বাকি: {formatBDT(rm.previousDue)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold">
-                        {formatBDT(rm.totalCost)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
-                        <span className="text-emerald-700 block">জমা: {formatBDT(rm.paidAmount)}</span>
-                        {rm.dueAmount > 0 && (
-                          <span className="text-rose-700 font-bold">বাকি: {formatBDT(rm.dueAmount)}</span>
-                        )}
-                        <div className="mt-1">{renderDeleteButton('raw_material', rm.id)}</div>
-                      </td>
+              <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                    <tr>
+                      <th className="py-3 px-4">তারিখ ও কাঁচামাল</th>
+                      <th className="py-3 px-3 text-right">কেজি × দর / ধরন</th>
+                      <th className="py-3 px-3 text-right">মোট বিল</th>
+                      <th className="py-3 px-4 text-right">জমা / বাকি</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {filteredRawMaterials.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-slate-400">
+                          এই সাপ্লায়ারের কোনো লেনদেন এখনো নেই।
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRawMaterials.map((rm) => {
+                        const isPay = rm.entryType === 'payment';
+                        return (
+                          <tr
+                            key={rm.id}
+                            className={`border-b border-slate-100 ${
+                              isPay ? 'bg-emerald-50/30' : ''
+                            }`}
+                          >
+                            <td className="py-3 px-4">
+                              <span className="font-semibold text-slate-900 block">
+                                {rm.materialName}
+                              </span>
+                              <span className="text-[11px] text-slate-500 block">
+                                {rm.createdAt ? formatDateTime(rm.createdAt) : rm.date} ·{' '}
+                                {rm.supplierName}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                মাধ্যম: {rm.paymentMethod}
+                                {rm.bankName ? ` (${rm.bankName})` : ''}
+                                {rm.trxId ? ` · Trx: ${rm.trxId}` : ''}
+                                {rm.note ? ` · ${rm.note}` : ''}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono">
+                              {isPay ? (
+                                <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                  টাকা জমা (তাগাদা)
+                                </span>
+                              ) : (
+                                <>
+                                  {rm.qtyKg} kg × ৳{rm.ratePerKg}
+                                  {rm.previousDue > 0 && (
+                                    <span className="block text-[10px] text-amber-700">
+                                      +পূর্বের বাকি: {formatBDT(rm.previousDue)}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-right font-mono font-bold">
+                              {isPay ? '—' : formatBDT(rm.totalCost)}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                              <span className="text-emerald-700 font-bold block">
+                                {isPay ? `+জমা: ${formatBDT(rm.paidAmount)}` : `জমা: ${formatBDT(rm.paidAmount)}`}
+                              </span>
+                              {!isPay && rm.dueAmount > 0 && (
+                                <span className="text-rose-700 font-bold">
+                                  বাকি: {formatBDT(rm.dueAmount)}
+                                </span>
+                              )}
+                              <div className="mt-1">{renderDeleteButton('raw_material', rm.id)}</div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -1008,6 +1728,7 @@ export const FactoryExpensesTab: React.FC = () => {
             <h2 className="text-sm font-bold text-slate-900">
               গাড়ি লোড / আনলোড মজুরি এন্ট্রি (স্টাফদের বেতনে যুক্ত হবে)
             </h2>
+            {renderSavedProfilePicker('load_unload')}
             <form onSubmit={handleLoadUnloadSubmit} className="space-y-2.5 text-xs">
               <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
                 <button
@@ -1246,7 +1967,7 @@ export const FactoryExpensesTab: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Dedicated Workshop Tab — Direct Custom Input + Auto-Save Memory */}
+      {/* 3. Dedicated Workshop Tab — Direct Custom Input + Saved Profiles */}
       {subTab === 'workshop' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
@@ -1254,6 +1975,8 @@ export const FactoryExpensesTab: React.FC = () => {
               <Wrench className="w-4 h-4 text-blue-900" />
               ওয়ার্কশপ কাস্টম এন্ট্রি (অনেক ওয়ার্কশপ — অটো সেভ হবে)
             </h2>
+
+            {renderSavedProfilePicker('workshop')}
 
             {(customSuggestions.workshop ?? []).length > 0 && (
               <div className="space-y-1.5 text-xs">
@@ -1293,7 +2016,7 @@ export const FactoryExpensesTab: React.FC = () => {
             <form
               onSubmit={(e) => {
                 const wsName = wsShopName.trim() || 'কাস্টম ওয়ার্কশপ';
-                handleExpenseSubmit('ওয়ার্কশপ', wsName, e, 'workshop', wsName);
+                handleExpenseSubmit('ওয়ার্কশপ', wsName, e, 'workshop', wsName, 'workshop');
               }}
               className="space-y-2.5 text-xs"
             >
@@ -1469,6 +2192,8 @@ export const FactoryExpensesTab: React.FC = () => {
               </button>
             </div>
 
+            {renderSavedProfilePicker(dmMode)}
+
             {(customSuggestions[dmMode] ?? []).length > 0 && (
               <div className="space-y-1.5 text-xs">
                 <span className="text-[11px] font-semibold text-slate-600 block">
@@ -1526,7 +2251,8 @@ export const FactoryExpensesTab: React.FC = () => {
                   subLabel,
                   e,
                   dmMode,
-                  dmWorkName.trim() || expTitle.trim()
+                  dmWorkName.trim() || expTitle.trim(),
+                  dmMode
                 );
                 setDmWorkName('');
               }}
@@ -1709,6 +2435,17 @@ export const FactoryExpensesTab: React.FC = () => {
                       )}
                     </div>
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setStatementTarget({ kind: 'van_driver', driverId: drv.id });
+                        }}
+                        title="ড্রাইভার স্টেটমেন্ট PDF / প্রিন্ট"
+                        className="p-1.5 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg text-slate-800"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
                       {canManageWorkerAuth && (
                         <button
                           type="button"
@@ -1829,6 +2566,17 @@ export const FactoryExpensesTab: React.FC = () => {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                {vanDriverFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatementTarget({ kind: 'van_driver', driverId: vanDriverFilter })
+                    }
+                    className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-lg font-semibold inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3 h-3" /> ড্রাইভার স্টেটমেন্ট PDF
+                  </button>
+                )}
                 <select
                   value={vanDriverFilter}
                   onChange={(e) => setVanDriverFilter(e.target.value)}
@@ -2632,10 +3380,19 @@ export const FactoryExpensesTab: React.FC = () => {
                           A/C: {loan.accountNo} · মাসিক কিস্তি: {formatBDT(loan.monthlyInstallment)}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-mono font-bold text-rose-700">
                           বকেয়া: {formatBDT(remaining)}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatementTarget({ kind: 'bank_loan', loanId: loan.id })
+                          }
+                          className="h-8 px-2.5 bg-blue-900 hover:bg-blue-950 text-white rounded-lg text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Printer className="w-3 h-3" /> স্টেটমেন্ট PDF
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -2958,6 +3715,7 @@ export const FactoryExpensesTab: React.FC = () => {
                 <h2 className="text-sm font-bold text-blue-950">
                   লাইসেন্স, ইয়ারলি টিন (TIN) রিটার্ন ও মাসিক ভ্যাট (VAT)
                 </h2>
+                {renderSavedProfilePicker('license_vat')}
                 <div className="flex flex-wrap gap-1.5">
                   {(customSuggestions.license_vat ?? []).map((item) => (
                     <button
@@ -3071,9 +3829,17 @@ export const FactoryExpensesTab: React.FC = () => {
                 <h2 className="text-sm font-bold text-slate-900">
                   বিদ্যুৎ বিল, ঘর ভাড়া ও চা-নাস্তা এন্ট্রি
                 </h2>
+                {renderSavedProfilePicker('utility_bill')}
                 <form
                   onSubmit={(e) =>
-                    handleExpenseSubmit(expCat, undefined, e, 'general_expense', expTitle)
+                    handleExpenseSubmit(
+                      expCat,
+                      undefined,
+                      e,
+                      'general_expense',
+                      expTitle,
+                      'utility_bill'
+                    )
                   }
                   className="space-y-2.5 text-xs"
                 >
@@ -3187,8 +3953,11 @@ export const FactoryExpensesTab: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-3 h-fit">
             <h2 className="text-sm font-bold text-slate-900">বসের দৈনিক ও মাসিক খরচ</h2>
+            {renderSavedProfilePicker('general_party')}
             <form
-              onSubmit={(e) => handleExpenseSubmit('বসের খরচ', undefined, e)}
+              onSubmit={(e) =>
+                handleExpenseSubmit('বসের খরচ', undefined, e, undefined, undefined, 'general_party')
+              }
               className="space-y-3 text-xs"
             >
               <input
@@ -3296,6 +4065,233 @@ export const FactoryExpensesTab: React.FC = () => {
           setConfirmAction(null);
         }}
         onCancel={() => setConfirmAction(null)}
+      />
+
+      {/* Supplier Add / Edit Profile Modal */}
+      {supModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+          onClick={() => setSupModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-5 space-y-3 my-auto text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                {editingSupplier ? 'সাপ্লায়ার প্রোফাইল এডিট' : 'নতুন সাপ্লায়ার প্রোফাইল'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSupModalOpen(false)}
+                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveSupplierProfile} className="space-y-2.5">
+              <div>
+                <span className="text-[10px] text-slate-500 block mb-1">
+                  সাপ্লায়ার / প্রতিষ্ঠানের নাম *
+                </span>
+                <input
+                  required
+                  placeholder="যেমন: A R ENTERPRISE"
+                  value={supNameInput}
+                  onChange={(e) => setSupNameInput(e.target.value)}
+                  className="w-full h-9 px-3 border border-slate-300 rounded-lg font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">দায়িত্বপ্রাপ্ত ব্যক্তি</span>
+                  <input
+                    placeholder="যোগাযোগের নাম"
+                    value={supContactInput}
+                    onChange={(e) => setSupContactInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">মোবাইল নাম্বার</span>
+                  <input
+                    placeholder="017..."
+                    value={supPhoneInput}
+                    onChange={(e) => setSupPhoneInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">ঠিকানা / বাজার</span>
+                  <input
+                    placeholder="চকবাজার / সাভার / ঢাকা"
+                    value={supAddrInput}
+                    onChange={(e) => setSupAddrInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">কাঁচামাল / পাউডার ধরন</span>
+                  <input
+                    placeholder="ভার্জিন পিপি দানা / পাউডার"
+                    value={supSpecInput}
+                    onChange={(e) => setSupSpecInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">মোট বিল / প্রারম্ভিক বাকি (৳)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={supBilledInput}
+                    onChange={(e) => setSupBilledInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block mb-1">এ পর্যন্ত মোট জমা (৳)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={supPaidAmtInput}
+                    onChange={(e) => setSupPaidAmtInput(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <label className="h-9 px-3 border border-slate-300 rounded-lg inline-flex items-center gap-1.5 cursor-pointer text-slate-700">
+                  <Camera className="w-3.5 h-3.5" /> ছবি আপলোড
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        setSupPhotoInput(await compressPhoto(file));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={supActiveInput}
+                    onChange={(e) => setSupActiveInput(e.target.checked)}
+                  />
+                  <span>সক্রিয় সাপ্লায়ার</span>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSupModalOpen(false)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+                >
+                  প্রোফাইল সেভ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Khata Profile Save Modal */}
+      {quickProfileGroup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 overflow-y-auto"
+          onClick={() => setQuickProfileGroup(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-xl border border-slate-200 p-5 space-y-3 my-auto text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                নতুন {PROFILE_GROUP_LABELS[quickProfileGroup]}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setQuickProfileGroup(null)}
+                className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveQuickProfile} className="space-y-2.5">
+              <input
+                required
+                placeholder="নাম / প্রতিষ্ঠানের নাম *"
+                value={qpName}
+                onChange={(e) => setQpName(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg font-semibold"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="মোবাইল নাম্বার (ঐচ্ছিক)"
+                  value={qpPhone}
+                  onChange={(e) => setQpPhone(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="ডিফল্ট টাকা/রেট (ঐচ্ছিক)"
+                  value={qpDefaultAmt}
+                  onChange={(e) => setQpDefaultAmt(e.target.value)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <input
+                placeholder="কাজের ধরন / স্পেশালিটি (ঐচ্ছিক)"
+                value={qpSpec}
+                onChange={(e) => setQpSpec(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+              <input
+                placeholder="ঠিকানা (ঐচ্ছিক)"
+                value={qpAddr}
+                onChange={(e) => setQpAddr(e.target.value)}
+                className="w-full h-9 px-3 border border-slate-300 rounded-lg"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setQuickProfileGroup(null)}
+                  className="h-9 px-3 border border-slate-300 rounded-lg"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="h-9 px-4 bg-blue-900 hover:bg-blue-950 text-white font-semibold rounded-lg"
+                >
+                  প্রোফাইল সেভ করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <PartyStatementModal
+        target={statementTarget}
+        onClose={() => setStatementTarget(null)}
       />
     </div>
   );

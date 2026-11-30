@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, Plus, Search, Trash2, Wallet } from 'lucide-react';
+import { BookOpen, CheckCircle2, Plus, Printer, Search, Trash2, Wallet } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { BD_BANKS } from '../../data/seedData';
 import type { BakiTransaction, PaymentMethod } from '../../types';
 import { formatBDT, normalizeBdPhone, toEnDigits, todayBdDate } from '../../utils/format';
 import { ConfirmModal } from './ConfirmModal';
+import { PartyStatementModal, type PartyStatementTarget } from './PartyStatementModal';
 
 const PAYMENT_CHANNELS: PaymentMethod[] = [
   'Cash',
@@ -58,6 +59,7 @@ export const BakiKhataTab: React.FC = () => {
   const [collectNote, setCollectNote] = useState('');
   const [collectDate, setCollectDate] = useState(() => todayBdDate());
   const [confirmDeleteTxn, setConfirmDeleteTxn] = useState<BakiTransaction | null>(null);
+  const [statementTarget, setStatementTarget] = useState<PartyStatementTarget | null>(null);
 
   useEffect(() => {
     if (customers.length > 0 && !customers.some((c) => c.id === selectedCustId)) {
@@ -445,11 +447,25 @@ export const BakiKhataTab: React.FC = () => {
                     {selectedCustomer.phone} · {selectedCustomer.address}
                   </p>
                 </div>
-                <div className="text-right">
-                  <span className="text-[11px] text-slate-500 block">বর্তমান পাওনা</span>
-                  <span className="text-base font-bold font-mono text-rose-700">
-                    {formatBDT(selectedCustomer.bakiBalance)}
-                  </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatementTarget({
+                        kind: 'customer',
+                        customerId: selectedCustomer.id,
+                      })
+                    }
+                    className="h-9 px-3 bg-blue-900 hover:bg-blue-950 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> স্টেটমেন্ট PDF / প্রিন্ট
+                  </button>
+                  <div className="text-right">
+                    <span className="text-[11px] text-slate-500 block">বর্তমান পাওনা</span>
+                    <span className="text-base font-bold font-mono text-rose-700">
+                      {formatBDT(selectedCustomer.bakiBalance)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -622,6 +638,11 @@ export const BakiKhataTab: React.FC = () => {
           setConfirmDeleteTxn(null);
         }}
         onCancel={() => setConfirmDeleteTxn(null)}
+      />
+
+      <PartyStatementModal
+        target={statementTarget}
+        onClose={() => setStatementTarget(null)}
       />
     </div>
   );

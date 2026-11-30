@@ -63,4 +63,50 @@
   .no-print {
     display: none !important;
   }
+
+  /* Isolated multi-page A4 print/PDF mode for Party Statement Modal */
+  body.printing-party-statement #root {
+    display: none !important;
+  }
+
+  body.printing-party-statement #party-statement-portal,
+  body.printing-party-statement #party-statement-portal * {
+    visibility: visible !important;
+  }
+
+  body.printing-party-statement #party-statement-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+
+  body.printing-party-statement #party-statement-sheet {
+    width: 100% !important;
+    max-width: 210mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body.printing-party-statement #party-statement-sheet table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  body.printing-party-statement #party-statement-sheet thead {
+    display: table-header-group !important;
+  }
+
+  body.printing-party-statement #party-statement-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
 }
+
